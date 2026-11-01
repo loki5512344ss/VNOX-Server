@@ -16,6 +16,7 @@ pub async fn leave(
     channel_id: &str,
     state: &State,
 ) -> Result<()> {
+    let _guard = state.access.write().await;
     let Some(sess) = session::get(&state.sessions, session_id).await else {
         return Ok(());
     };

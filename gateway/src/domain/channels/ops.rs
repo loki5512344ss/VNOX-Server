@@ -49,6 +49,8 @@ pub async fn create(
             name: channel_name.to_string(),
             kind,
             guild_id,
+            parent_id: None,
+            position: 0,
             members: std::collections::HashSet::new(),
         },
     );
@@ -74,4 +76,20 @@ pub async fn rename(store: &ChannelStore, channel_id: &str, new_name: &str) -> b
 /// List all channels in the store.
 pub async fn list(store: &ChannelStore) -> Vec<Channel> {
     store.read().await.values().cloned().collect()
+}
+
+/// Set persisted one-level parent/order metadata without changing subscriptions.
+pub async fn set_layout(
+    store: &ChannelStore,
+    id: &str,
+    parent: Option<String>,
+    position: i32,
+) -> bool {
+    if let Some(channel) = store.write().await.get_mut(id) {
+        channel.parent_id = parent;
+        channel.position = position;
+        true
+    } else {
+        false
+    }
 }

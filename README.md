@@ -39,7 +39,7 @@ Both are written in Rust on top of Tokio. The client is a separate native applic
 │                    VNOX Client                       │
 │              (Rust + Slint UI)                       │
 └──────────────────────┬───────────────────────────────┘
-                       │ LNEx v1
+                       │ LNEx v3
             ┌──────────┴──────────┐
             │ TCP                 │ UDP
             ▼                     ▼
@@ -89,7 +89,6 @@ Full architecture details: [docs/01-architecture.md](docs/01-architecture.md)
 - **Keyfile export/import:** Encrypted or plain JSON keyfile with passphrase
 
 ### Planned
-- Protobuf wire format (Phase 2)
 - PostgreSQL backend (Phase 2)
 - Federation protocol (Phase 3)
 - Plugin runtime (Phase 3)
@@ -105,7 +104,7 @@ Phase 1 is implemented. Not production ready.
 | Gateway        | TCP listener, LNEx handshake, channels, chat, SQLite |
 | Voice node     | UDP relay, voice packet routing, jitter buffer       |
 | Desktop client | Slint UI, net layer, audio pipeline (partial)        |
-| LNEx protocol  | Specified and implemented (JSON in Phase 1)          |
+| LNEx protocol  | v3: Protobuf over TLS 1.3                           |
 | Encryption     | TLS 1.3 (TCP) + ChaCha20-Poly1305 (UDP voice) - DONE  |
 | Federation     | Planned (Phase 3)                                    |
 | Mobile client  | Planned (Phase 3)                                    |
@@ -119,12 +118,13 @@ See [docs/00-status.md](docs/00-status.md) for a full breakdown.
 **Requirements:** Rust 1.94+, a running [VNOX Client](../VNOX-Client/)
 
 ```bash
-# Terminal 1 — gateway
-cargo run -p vnox-gateway -- --config dev/config.toml
-
-# Terminal 2 — voice node
-cargo run -p vnox-voice-node -- --config dev/config.toml
+# Run from VNOX-Server/
+cargo run -p vnox-serverd -- --config dev/config.toml
 ```
+
+The combined daemon connects gateway authorization to the voice relay through
+an in-process bridge. Separate gateway and voice-node processes do not yet
+exchange voice credentials; the standalone relay rejects voice traffic.
 
 The client connects to `127.0.0.1:7600` by default. Config reference: [dev/README.md](dev/README.md).
 
@@ -145,7 +145,8 @@ The voice relay forwards encoded packets and does not require libopus; the codec
 
 LNEx is a custom application-layer protocol for low-latency federated communication. Sits above TCP and UDP, defines packet framing, encryption, and routing.
 
-Phase 1 uses JSON framing; Phase 2 will migrate to Protobuf.
+LNEx v3 uses Protobuf payloads over TLS 1.3 for the TCP control plane and
+authenticated, encrypted UDP packets for voice.
 
 The specification is **CC0** (public domain) — anyone can implement a compatible client or server.
 

@@ -129,6 +129,23 @@ async fn login_browser_binding_replay_session_and_csrf() {
         response.headers()["location"],
         "https://central.loki-code.dev/account"
     );
+    let persisted_cookie = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .find(|v| v.to_str().unwrap().starts_with("__Host-vnox_session="))
+        .unwrap()
+        .to_str()
+        .unwrap();
+    for property in [
+        "Secure",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Path=/",
+        "Max-Age=604800",
+    ] {
+        assert!(persisted_cookie.contains(property), "{property}");
+    }
     let session = response
         .headers()
         .get_all("set-cookie")

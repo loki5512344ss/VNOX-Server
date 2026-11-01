@@ -7,12 +7,20 @@ use crate::{
 };
 
 pub async fn handle(session_id: &str, mut msg: ChatMessagePayload, state: &State) -> Result<()> {
+    let _access = state.access.read().await;
     let sess = match crate::domain::session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
     };
 
     if sess.channel_id.as_deref() != Some(&msg.channel_id) {
+        return Ok(());
+    }
+
+    if !crate::domain::channels::get_channel(&state.channels, &msg.channel_id)
+        .await
+        .is_some_and(|channel| channel.kind == crate::domain::channels::ChannelKind::Text)
+    {
         return Ok(());
     }
 

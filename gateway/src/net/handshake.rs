@@ -10,11 +10,11 @@ use crate::{
     proto::{self, AuthPayload, HelloPayload, PacketId, SessionPayload, to_payload},
 };
 
-/// LNEx protocol version. v3 runs inside TLS 1.3 (see `docs/02-protocol/tls.md`).
-pub const LNEX_VERSION: &str = "v3";
+/// LNEx protocol version. v4 requires a Central account inside TLS 1.3 (see `docs/02-protocol/tls.md`).
+pub const LNEX_VERSION: &str = "v4";
 
-const SERVER_HELLO_CONTEXT: &[u8] = b"VNOX-LNEx-v3-server-hello\0";
-const CLIENT_AUTH_CONTEXT: &[u8] = b"VNOX-LNEx-v3-client-auth\0";
+const SERVER_HELLO_CONTEXT: &[u8] = b"VNOX-LNEx-v4-server-hello\0";
+const CLIENT_AUTH_CONTEXT: &[u8] = b"VNOX-LNEx-v4-client-auth\0";
 
 /// Bytes the server identity signs: context, TLS exporter, HELLO without its signature.
 pub fn server_hello_transcript(binding: &[u8], unsigned_hello: &[u8]) -> Vec<u8> {
@@ -56,7 +56,7 @@ pub async fn run(
         lnex_version: LNEX_VERSION.into(),
         server_pubkey: hex::decode(state.server_identity.pubkey_hex())?,
         challenge_nonce: challenge.to_vec(),
-        node_name: state.config.node.name.clone(),
+        node_name: state.node_settings.read().await.0.clone(),
         private_mode,
         server_signature: Vec::new(),
     };
@@ -84,7 +84,7 @@ pub async fn run(
             stream,
             seq,
             proto::ErrorCode::VersionMismatch,
-            "unsupported version: LNEx v3 required",
+            "unsupported version: LNEx v4 required",
         )
         .await?;
         return Err(anyhow::anyhow!("version mismatch"));
@@ -118,6 +118,30 @@ pub async fn run(
         return Err(anyhow::anyhow!("auth failed"));
     }
 
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let account = match crate::domain::account::verify(
+        &msg.account_proof,
+        &pubkey,
+        state.config.gateway.central_account.as_ref(),
+        now,
+    ) {
+        Ok(account) => account,
+        Err(error) => {
+            warn!("{addr} Central account admission failed: {error}");
+            state.metrics.inc(&state.metrics.auth_failures);
+            io::send_error(
+                stream,
+                seq,
+                proto::ErrorCode::AuthFailed,
+                "Central account sign-in required; sign in again in the desktop client",
+            )
+            .await?;
+            return Err(anyhow::anyhow!("Central account admission failed"));
+        }
+    };
+
     if state
         .storage
         .is_banned(&hex::encode(&msg.client_pubkey))
@@ -134,12 +158,34 @@ pub async fn run(
         .await?;
 
     // SESSION
-    let sess = session::create(
+    let mut sess = session::create(
         &state.sessions,
         hex::encode(&msg.client_pubkey),
         msg.nickname.clone(),
     )
     .await;
+
+    sess.profile_issued_at = account.issued_at;
+    sess.account_id = account.account_id;
+    sess.nickname = account.display_name.unwrap_or(sess.nickname);
+    sess.avatar_url = account
+        .avatar_url
+        .unwrap_or_else(|| format!("/v1/avatars/default-v2/{}", sess.account_id));
+    {
+        let mut sessions = state.sessions.write().await;
+        if let Some(latest) = sessions
+            .values()
+            .filter(|s| {
+                s.account_id == sess.account_id && s.profile_issued_at > sess.profile_issued_at
+            })
+            .max_by_key(|s| s.profile_issued_at)
+        {
+            sess.nickname = latest.nickname.clone();
+            sess.avatar_url = latest.avatar_url.clone();
+            sess.profile_issued_at = latest.profile_issued_at;
+        }
+        sessions.insert(sess.session_id.clone(), sess.clone());
+    }
 
     let timeout_secs = state.config.gateway.session_timeout.unwrap_or(600);
     let expires_at = std::time::SystemTime::now()
@@ -148,6 +194,11 @@ pub async fn run(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let sp = SessionPayload {
+        live_profiles: true,
+        node_settings: true,
+        channel_structure: true,
+        forums: true,
+        node_admin: state.config.gateway.is_node_admin(&sess.account_id),
         session_id: sess.session_id.clone(),
         token: sess.token.clone(),
         expires_at,
@@ -173,7 +224,9 @@ mod tests {
         let storage = crate::domain::storage::Storage::connect_sqlite(":memory:")
             .await
             .unwrap();
-        let config = toml::from_str(include_str!("../../../dev/config.toml")).unwrap();
+        let mut config: crate::domain::config::Config =
+            toml::from_str(include_str!("../../../dev/config.toml")).unwrap();
+        config.gateway.central_account = Some(crate::domain::account::tests::trust());
         let dir = std::env::temp_dir().join(format!("vnox-hs-test-{}", uuid::Uuid::new_v4()));
         let identity =
             crate::bootstrap::server_identity::ServerIdentity::load_or_generate(&dir).unwrap();
@@ -208,6 +261,13 @@ mod tests {
             nickname: "tester".into(),
             lnex_version: version.into(),
             signature: Vec::new(),
+            account_proof: crate::domain::account::tests::proof(
+                &key.verifying_key().to_bytes(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64,
+            ),
         };
         let transcript = client_auth_transcript(client_binding, &payload, &auth.encode_to_vec());
         auth.signature = key.sign(&transcript).to_bytes().to_vec();
@@ -251,6 +311,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn node_admin_session_capability_uses_verified_central_account_on_each_device() {
+        for listed in [false, true] {
+            let mut state = state().await;
+            Arc::get_mut(&mut state.config)
+                .unwrap()
+                .gateway
+                .admin_account_ids = vec![if listed {
+                "c3ebd30f-6bb4-4c31-9016-bec57e986c93".into()
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            }];
+            let mut devices = Vec::new();
+            for _ in 0..2 {
+                let (mut server, mut peer) = tokio::io::duplex(65536);
+                let shared = state.clone();
+                let task = tokio::spawn(async move {
+                    run(
+                        &mut server,
+                        "127.0.0.1:1".parse().unwrap(),
+                        &shared,
+                        &mut 0,
+                        &[9; 32],
+                    )
+                    .await
+                    .unwrap()
+                });
+                client_auth(&mut peer, &[9; 32], LNEX_VERSION).await;
+                let (header, payload) = io::read_packet(&mut peer).await.unwrap();
+                assert_eq!(header.packet_id, PacketId::Session as u16);
+                assert_eq!(
+                    SessionPayload::decode(payload.as_slice())
+                        .unwrap()
+                        .node_admin,
+                    listed
+                );
+                assert!(
+                    SessionPayload::decode(payload.as_slice())
+                        .unwrap()
+                        .live_profiles
+                );
+                let admitted = task.await.unwrap();
+                assert_eq!(admitted.account_id, "c3ebd30f-6bb4-4c31-9016-bec57e986c93");
+                devices.push(admitted.user_id);
+            }
+            assert_ne!(
+                devices[0], devices[1],
+                "two different devices of the same admitted account"
+            );
+        }
+    }
+    #[tokio::test]
     async fn signature_for_the_same_channel_binding_is_accepted() {
         let (result, _) = handshake(&[9; 32], &[9; 32], LNEX_VERSION).await;
         result.unwrap();
@@ -269,7 +380,7 @@ mod tests {
         let (result, error) = handshake(&[3; 32], &[3; 32], "v2").await;
         assert!(result.is_err());
         assert_eq!(error.code, proto::ErrorCode::VersionMismatch as u32);
-        assert!(error.message.contains("v3"));
+        assert!(error.message.contains("v4"));
     }
 
     #[tokio::test]

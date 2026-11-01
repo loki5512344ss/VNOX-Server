@@ -1,4 +1,5 @@
 pub mod email;
+mod nicknames;
 pub mod provider;
 mod routes;
 pub mod store;
@@ -26,16 +27,19 @@ pub struct AuthService {
     /// Present only when a mail transport is configured.
     pub email: Option<email::EmailAuth>,
     limits: Mutex<HashMap<String, (i64, u32)>>,
+    profile_events: Mutex<HashMap<String, Vec<i64>>>,
+    directory_reads: Mutex<HashMap<String, (i64, u32)>>,
+    directory_events: Mutex<HashMap<String, Vec<i64>>>,
     avatar_events: Mutex<HashMap<String, Vec<i64>>>,
     /// Bounds concurrent image decodes, which are the most expensive thing a session can ask for.
-    pub avatar_decoding: tokio::sync::Semaphore,
+    pub avatar_decoding: Arc<tokio::sync::Semaphore>,
 }
 
-/// Avatar changes (upload or removal) per account and per source within one hour.
-const AVATAR_PER_USER_HOUR: usize = 10;
-const AVATAR_PER_SOURCE_HOUR: usize = 30;
-const AVATAR_WINDOW: i64 = 3600;
-const AVATAR_TRACKED_KEYS: usize = 8192;
+/// Independent profile/avatar budgets per account and per source within one hour.
+const CHANGE_PER_USER_HOUR: usize = 10;
+const CHANGE_PER_SOURCE_HOUR: usize = 30;
+const CHANGE_WINDOW: i64 = 3600;
+const CHANGE_TRACKED_KEYS: usize = 8192;
 
 impl AuthService {
     pub fn new(
@@ -62,8 +66,11 @@ impl AuthService {
             provider,
             email: None,
             limits: Mutex::new(HashMap::new()),
+            profile_events: Mutex::new(HashMap::new()),
+            directory_reads: Mutex::new(HashMap::new()),
+            directory_events: Mutex::new(HashMap::new()),
             avatar_events: Mutex::new(HashMap::new()),
-            avatar_decoding: tokio::sync::Semaphore::new(2),
+            avatar_decoding: Arc::new(tokio::sync::Semaphore::new(2)),
         }
     }
     /// Enables email sign-in. Callers do this only when SMTP is configured (or a test sender).
@@ -78,7 +85,13 @@ impl AuthService {
         self.provider.is_some()
     }
     pub fn allow(&self, ip: &str) -> bool {
-        let Ok(mut limits) = self.limits.lock() else {
+        Self::allow_reads(&self.limits, ip)
+    }
+    pub fn allow_directory_read(&self, ip: &str) -> bool {
+        Self::allow_reads(&self.directory_reads, ip)
+    }
+    fn allow_reads(limits: &Mutex<HashMap<String, (i64, u32)>>, ip: &str) -> bool {
+        let Ok(mut limits) = limits.lock() else {
             return false;
         };
         let now = store::now();
@@ -101,20 +114,30 @@ impl AuthService {
     /// budgets still had room. A refused attempt is not recorded, so a blocked client does
     /// not extend its own block.
     pub fn allow_avatar(&self, user: &str, source: &str) -> bool {
-        let Ok(mut events) = self.avatar_events.lock() else {
+        Self::allow_changes(&self.avatar_events, user, source)
+    }
+    /// Profile writes have an independent, bounded hourly account/source budget.
+    pub fn allow_profile(&self, user: &str, source: &str) -> bool {
+        Self::allow_changes(&self.profile_events, user, source)
+    }
+    pub fn allow_directory(&self, user: &str, source: &str) -> bool {
+        Self::allow_changes(&self.directory_events, user, source)
+    }
+    fn allow_changes(events: &Mutex<HashMap<String, Vec<i64>>>, user: &str, source: &str) -> bool {
+        let Ok(mut events) = events.lock() else {
             return false;
         };
         let now = store::now();
         events.retain(|_, times| {
-            times.retain(|at| now - *at < AVATAR_WINDOW);
+            times.retain(|at| now - *at < CHANGE_WINDOW);
             !times.is_empty()
         });
         let user_key = format!("u:{user}");
         let source_key = format!("s:{source}");
         let count = |key: &str| events.get(key).map_or(0, Vec::len);
-        if count(&user_key) >= AVATAR_PER_USER_HOUR
-            || count(&source_key) >= AVATAR_PER_SOURCE_HOUR
-            || events.len() + 2 > AVATAR_TRACKED_KEYS
+        if count(&user_key) >= CHANGE_PER_USER_HOUR
+            || count(&source_key) >= CHANGE_PER_SOURCE_HOUR
+            || events.len() + 2 > CHANGE_TRACKED_KEYS
         {
             return false;
         }

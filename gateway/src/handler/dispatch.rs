@@ -21,6 +21,22 @@ pub async fn dispatch<S: AsyncRead + AsyncWrite + Unpin>(
     addr: std::net::SocketAddr,
 ) -> Result<()> {
     match pid {
+        PacketId::ClientFeatures => {
+            super::node_settings::features(session_id, payload, ctx.state).await?
+        }
+        PacketId::NodeSettingsRequest => {
+            super::node_settings::handle(ctx.stream, ctx.seq, session_id, payload, ctx.state)
+                .await?
+        }
+        PacketId::ForumRequest => {
+            super::forum::handle(ctx.stream, ctx.seq, session_id, payload, ctx.state).await?
+        }
+        PacketId::ProfileUpdate => {
+            super::profile::handle(ctx.stream, ctx.seq, session_id, payload, ctx.state).await?
+        }
+        PacketId::AttachmentUpload | PacketId::AttachmentFetch => {
+            content::attachments::handle(ctx, session_id, pid, payload).await?;
+        }
         PacketId::MediaControl => crate::media::handle(ctx, session_id, payload).await?,
         PacketId::WebhookCreate
         | PacketId::WebhookList

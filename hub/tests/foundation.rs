@@ -184,6 +184,7 @@ async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() {
         "marketplace",
     ] {
         assert_eq!(value["capabilities"][capability], "not_enabled");
+        assert_eq!(value["capabilities"]["account_profile"], "enabled");
     }
     assert_eq!(value["smtp"]["public_send_endpoint"], false);
     assert!(value.get("secret_key").is_none());
@@ -203,7 +204,10 @@ async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
-    for path in ["/v1/servers/register", "/v1/mail/send"] {
+    for (path, expected) in [
+        ("/v1/servers/register", StatusCode::METHOD_NOT_ALLOWED),
+        ("/v1/mail/send", StatusCode::NOT_FOUND),
+    ] {
         let response = app
             .clone()
             .oneshot(
@@ -215,7 +219,7 @@ async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.status(), expected);
     }
 }
 

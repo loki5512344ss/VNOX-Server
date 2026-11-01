@@ -1,8 +1,10 @@
+pub mod attachments;
 pub mod dm_unread;
 pub mod dms;
 pub mod e2ee_dms;
 pub mod guilds;
 pub mod messages;
+pub mod node_features;
 pub mod presence;
 pub mod social;
 pub mod webhooks;
@@ -31,6 +33,8 @@ impl Storage {
         };
         s.migrate().await?;
         s.migrate_webhooks().await?;
+        s.migrate_attachments().await?;
+        s.migrate_node_features().await?;
         info!("storage (sqlite): {path}");
         Ok(s)
     }
@@ -42,6 +46,8 @@ impl Storage {
         };
         s.migrate().await?;
         s.migrate_webhooks().await?;
+        s.migrate_attachments().await?;
+        s.migrate_node_features().await?;
         info!("storage (postgres): connected");
         Ok(s)
     }
@@ -445,6 +451,8 @@ pub struct ChannelRecord {
     pub kind: String,
     pub guild_id: Option<String>,
     pub created_at: i64,
+    pub parent_id: Option<String>,
+    pub position: i32,
 }
 
 impl Storage {
@@ -507,36 +515,47 @@ impl Storage {
     }
 
     pub async fn delete_channel(&self, id: &str) -> Result<bool> {
+        macro_rules! delete {
+            ($pool:expr) => {{
+                let mut tx = $pool.begin().await?;
+                // A category is organizational: removing it never removes child channels.
+                sqlx::query("UPDATE channel_layout SET parent_id=NULL WHERE parent_id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM channel_layout WHERE channel_id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                // Forum FK RESTRICT refuses data loss if a caller omitted the topic guard.
+                let changed = sqlx::query("DELETE FROM channels WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected()
+                    > 0;
+                tx.commit().await?;
+                Ok(changed)
+            }};
+        }
         match &self.pool {
-            Pool::Sqlite(p) => {
-                let result = sqlx::query("DELETE FROM channels WHERE id=?")
-                    .bind(id)
-                    .execute(p)
-                    .await?;
-                Ok(result.rows_affected() > 0)
-            }
-            Pool::Postgres(p) => {
-                let result = sqlx::query("DELETE FROM channels WHERE id=$1")
-                    .bind(id)
-                    .execute(p)
-                    .await?;
-                Ok(result.rows_affected() > 0)
-            }
+            Pool::Sqlite(pool) => delete!(pool),
+            Pool::Postgres(pool) => delete!(pool),
         }
     }
 
     pub async fn list_channels(&self) -> Result<Vec<ChannelRecord>> {
         let rows = match &self.pool {
             Pool::Sqlite(p) => {
-                sqlx::query_as::<_, (String, String, String, Option<String>, i64)>(
-                    "SELECT id, name, kind, guild_id, created_at FROM channels",
+                sqlx::query_as::<_, (String, String, String, Option<String>, i64, Option<String>, i32)>(
+                    "SELECT c.id,c.name,c.kind,c.guild_id,c.created_at,l.parent_id,COALESCE(l.position,0) FROM channels c LEFT JOIN channel_layout l ON l.channel_id=c.id",
                 )
                 .fetch_all(p)
                 .await?
             }
             Pool::Postgres(p) => {
-                sqlx::query_as::<_, (String, String, String, Option<String>, i64)>(
-                    "SELECT id, name, kind, guild_id, created_at FROM channels",
+                sqlx::query_as::<_, (String, String, String, Option<String>, i64, Option<String>, i32)>(
+                    "SELECT c.id,c.name,c.kind,c.guild_id,c.created_at,l.parent_id,COALESCE(l.position,0) FROM channels c LEFT JOIN channel_layout l ON l.channel_id=c.id",
                 )
                 .fetch_all(p)
                 .await?
@@ -544,13 +563,17 @@ impl Storage {
         };
         Ok(rows
             .into_iter()
-            .map(|(id, name, kind, guild_id, created_at)| ChannelRecord {
-                id,
-                name,
-                kind,
-                guild_id,
-                created_at,
-            })
+            .map(
+                |(id, name, kind, guild_id, created_at, parent_id, position)| ChannelRecord {
+                    id,
+                    name,
+                    kind,
+                    guild_id,
+                    created_at,
+                    parent_id,
+                    position,
+                },
+            )
             .collect())
     }
 
@@ -559,9 +582,18 @@ impl Storage {
         for ch in channels {
             let kind = match ch.kind.as_str() {
                 "voice" => ChannelKind::Voice,
-                _ => ChannelKind::Text,
+                "text" => ChannelKind::Text,
+                "category" => ChannelKind::Category,
+                "forum" => ChannelKind::Forum,
+                _ => anyhow::bail!("unsupported stored channel kind"),
             };
-            crate::domain::channels::create(channel_store, &ch.id, &ch.name, kind, ch.guild_id)
+            if !crate::domain::channels::create(channel_store, &ch.id, &ch.name, kind, ch.guild_id)
+                .await
+            {
+                // Bootstrap IDs already exist in the fresh cache; retain their stored names.
+                crate::domain::channels::rename(channel_store, &ch.id, &ch.name).await;
+            }
+            crate::domain::channels::set_layout(channel_store, &ch.id, ch.parent_id, ch.position)
                 .await;
         }
         Ok(())

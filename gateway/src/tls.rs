@@ -1,6 +1,6 @@
-//! TLS 1.3 for the TCP control plane (LNEx v3). See `docs/02-protocol/tls.md`.
+//! TLS 1.3 for the TCP control plane (LNEx v4). See `docs/02-protocol/tls.md`.
 //!
-//! * TLS 1.3 only, ALPN `vnox-lnex/3`, no client certificates, no plaintext fallback.
+//! * TLS 1.3 only, ALPN `vnox-lnex/4`, no client certificates, no plaintext fallback.
 //! * Certificate: user supplied (PEM chain + key) or auto generated and stored in the data
 //!   directory. The auto generated certificate is signed with the server identity Ed25519
 //!   key, so its SPKI fingerprint is a pure function of the identity.
@@ -18,13 +18,13 @@ use crate::bootstrap::server_identity::ServerIdentity;
 use crate::domain::config::GatewayConfig;
 
 /// Application protocol negotiated through ALPN. A connection without it is dropped.
-pub const ALPN: &[u8] = b"vnox-lnex/3";
+pub const ALPN: &[u8] = b"vnox-lnex/4";
 /// TLS exporter label (RFC 5705 / RFC 8446 section 7.5) used for the channel binding.
-pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-VNOX-LNEx-v3-channel-binding";
+pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-VNOX-LNEx-v4-channel-binding";
 /// Size of the exported channel binding value.
 pub const BINDING_LEN: usize = 32;
 /// Message shown to peers that do not speak TLS 1.3 (old LNEx v2 clients, plaintext probes).
-pub const LEGACY_MESSAGE: &str = "TLS 1.3 required (LNEx v3): update your client";
+pub const LEGACY_MESSAGE: &str = "TLS 1.3 required (LNEx v4): update your client";
 
 /// Certificate chain, private key and the fingerprint of the leaf public key.
 pub struct TlsMaterial {
@@ -246,7 +246,7 @@ pub fn channel_binding(connection: &rustls::ServerConnection) -> Result<[u8; BIN
     );
     anyhow::ensure!(
         connection.alpn_protocol() == Some(ALPN),
-        "ALPN vnox-lnex/3 required"
+        "ALPN vnox-lnex/4 required"
     );
     connection
         .export_keying_material([0u8; BINDING_LEN], EXPORTER_LABEL, None)

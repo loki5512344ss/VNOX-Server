@@ -219,3 +219,22 @@ vnox-gateway --config /etc/vnox/config.toml --check
 ```
 
 Exits 0 if config is valid, prints errors otherwise.
+
+## Mandatory Central account admission (LNEx v4)
+
+Every gateway connection needs a short-lived Central account proof, signed by the
+explicitly configured issuer and bound to the client Ed25519 identity. Private mode
+uses the same requirement. There is no anonymous admission switch. Configure the
+public issuer identity obtained through your trusted Central operator:
+
+```toml
+[gateway.central_account]
+issuer = "<Central issuer UUID>"
+public_key = "<64-character Ed25519 public key hex>"
+```
+
+Missing or invalid trust rejects all account admissions. The gateway never accepts
+a trust key from a client and never automatically discovers issuer keys over HTTP.
+Central device logout/revocation prevents further proof refresh; previously issued
+proofs remain valid for at most ten minutes. Active session lifetime follows the
+existing gateway session policy. See [proof format](../02-protocol/central-account.md).

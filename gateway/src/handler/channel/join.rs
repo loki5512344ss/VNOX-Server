@@ -60,6 +60,21 @@ pub async fn join(
         )
         .await;
     }
+    if ch.kind == channels::ChannelKind::Category || !super::visible_kind(&ch.kind, &sess) {
+        drop(guard);
+        return io::send_frame(
+            stream,
+            PacketId::Error,
+            seq,
+            &to_payload(&proto::ErrorPayload {
+                code: proto::ErrorCode::InvalidPacket as u32,
+                message:
+                    "categories cannot be joined and optional channel kinds require negotiation"
+                        .into(),
+            }),
+        )
+        .await;
+    }
     let is_voice = ch.kind == channels::ChannelKind::Voice;
     if is_voice && state.voice_member_tx.is_none() {
         drop(guard);
@@ -168,9 +183,15 @@ pub async fn join(
         None
     };
     let mut members = Vec::new();
+    let mut devices = std::collections::HashSet::new();
     for sid in channels::members(&state.channels, channel_id).await {
         if let Some(s) = session::get(&state.sessions, &sid).await {
+            if !devices.insert(s.user_id.clone()) {
+                continue;
+            }
             members.push(MemberInfo {
+                account_id: s.account_id,
+                avatar_url: s.avatar_url,
                 user_id: s.user_id,
                 nickname: s.nickname,
                 in_voice: is_voice,
@@ -181,6 +202,8 @@ pub async fn join(
         channel_id: channel_id.into(),
         user_id: sess.user_id,
         nickname: sess.nickname,
+        account_id: sess.account_id,
+        avatar_url: sess.avatar_url,
     };
     let _ = state.broadcast.send(BroadcastMsg {
         channel_id: Some(channel_id.into()),
@@ -196,6 +219,8 @@ pub async fn join(
         members,
         voice_endpoint: state.config.voice.bind.clone(),
         guild_id: ch.guild_id,
+        parent_id: ch.parent_id,
+        position: ch.position,
     };
     io::send_frame(stream, PacketId::ChannelState, seq, &to_payload(&payload)).await?;
     if let Some(credentials) = credentials {
@@ -207,7 +232,7 @@ pub async fn join(
         )
         .await?;
     }
-    if !is_voice {
+    if ch.kind == channels::ChannelKind::Text {
         let history = state.storage.get_history(channel_id, HISTORY_LIMIT).await?;
         if !history.is_empty() {
             let _ = state.broadcast.send(BroadcastMsg {

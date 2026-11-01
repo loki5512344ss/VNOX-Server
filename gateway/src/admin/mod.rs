@@ -63,7 +63,7 @@ async fn version(State(_s): State<AdminState>) -> impl IntoResponse {
     let body = serde_json::json!({
         "name": "vnox-gateway",
         "version": env!("CARGO_PKG_VERSION"),
-        "lnex_version": "1",
+        "lnex_version": crate::net::handshake::LNEX_VERSION,
     });
     (StatusCode::OK, axum::Json(body))
 }

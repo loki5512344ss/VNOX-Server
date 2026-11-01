@@ -1,7 +1,7 @@
 use std::{fs::OpenOptions, io::Write, path::Path};
 
 use anyhow::{Context, Result, bail};
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -16,11 +16,19 @@ struct StoredIdentity {
 
 /// Stable issuer identity. Only its public projection is exposed through HTTP.
 pub struct Issuer {
+    signing_key: SigningKey,
     pub id: Uuid,
     pub public_key: String,
 }
 
 impl Issuer {
+    /// Sign an account admission claim with the stable private issuer key.
+    pub fn sign_account_claims(&self, claims: &[u8]) -> Vec<u8> {
+        let mut transcript = b"VNOX-CENTRAL-ACCOUNT-v1\0".to_vec();
+        transcript.extend_from_slice(claims);
+        self.signing_key.sign(&transcript).to_bytes().to_vec()
+    }
+
     pub fn load_or_create(directory: &Path) -> Result<Self> {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -66,6 +74,7 @@ impl Issuer {
             bail!("Hub issuer identity failed integrity validation");
         }
         Ok(Self {
+            signing_key: key,
             id: stored.issuer_id,
             public_key: stored.public_key,
         })

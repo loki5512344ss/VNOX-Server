@@ -16,6 +16,7 @@ pub type VoiceMemberTx = tokio::sync::broadcast::Sender<String>;
 #[derive(Clone)]
 pub struct State {
     pub access: Arc<tokio::sync::RwLock<()>>,
+    pub node_settings: Arc<RwLock<(String, String)>>,
     pub media: Arc<crate::media::Runtime>,
     pub webhooks: Arc<crate::webhooks::Runtime>,
     pub sessions: SessionStore,
@@ -35,6 +36,7 @@ pub struct State {
     pub channels_count: Arc<AtomicUsize>,
     /// Per-session rate limiter (token bucket).
     pub rate_limiter: Arc<RateLimiter>,
+    pub profile_rate_limiter: Arc<RateLimiter>,
     /// Gateway → voice-node membership bridge.
     pub voice_member_tx: Option<VoiceMemberTx>,
     /// E2EE key store: user_id -> X25519 public key bytes
@@ -58,7 +60,9 @@ impl State {
         let rate_per_sec = config.gateway.message_rate_per_sec.unwrap_or(5.0);
         let burst = config.gateway.message_rate_burst.unwrap_or(10);
         let rate_limiter = Arc::new(RateLimiter::new(rate_per_sec, burst));
+        let node_settings = Arc::new(RwLock::new((config.node.name.clone(), String::new())));
         Self {
+            node_settings,
             access: Arc::default(),
             media: Arc::default(),
             webhooks: Arc::default(),
@@ -73,6 +77,7 @@ impl State {
             sessions_count,
             channels_count,
             rate_limiter,
+            profile_rate_limiter: Arc::new(RateLimiter::new(1.0, 4)),
             voice_member_tx,
             e2ee_keys: Arc::new(RwLock::new(HashMap::new())),
         }

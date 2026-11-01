@@ -30,6 +30,7 @@ impl Drop for ConnGuard {
 
 pub async fn run(cfg: Arc<config::Config>, voice_member_tx: Option<VoiceMemberTx>) -> Result<()> {
     cfg.gateway.validate_tls()?;
+    cfg.gateway.validate_admin_accounts()?;
     if cfg.gateway.tls_enabled == Some(true) {
         warn!("gateway.tls_enabled is deprecated: TLS 1.3 is always on, remove the option");
     }
@@ -118,6 +119,9 @@ pub async fn run(cfg: Arc<config::Config>, voice_member_tx: Option<VoiceMemberTx
         .storage
         .load_channels_to_cache(&state.channels)
         .await?;
+    if let Some(settings) = state.storage.load_node_settings().await? {
+        *state.node_settings.write().await = settings;
+    }
     state.webhooks.configure_from_env()?;
     tokio::spawn(webhooks::outgoing::run(state.clone()));
 
@@ -256,11 +260,20 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .await;
     }
 
+    let _cleanup_guard = state.access.write().await;
     let user_id = session::get(&state.sessions, &sid)
         .await
         .map(|s| s.user_id.clone());
 
-    if let Some(ref uid) = user_id {
+    let another_device_session = state
+        .sessions
+        .read()
+        .await
+        .values()
+        .any(|other| other.session_id != sid && Some(&other.user_id) == user_id.as_ref());
+    if let Some(ref uid) = user_id
+        && !another_device_session
+    {
         state.presences.write().await.insert(
             uid.clone(),
             PresenceInfo {
@@ -316,6 +329,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .sessions_count
         .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     state.rate_limiter.remove(&sid);
+    state.profile_rate_limiter.remove(&sid);
     debug!("{addr} cleaned up");
     result
 }

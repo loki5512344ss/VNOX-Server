@@ -127,12 +127,41 @@ impl Storage {
         msg: &ChatMessagePayload,
         receipt: Option<(&str, &str, &str, &str)>,
     ) -> Result<bool> {
+        self.save_message_with_attachment(msg, receipt, None).await
+    }
+
+    /// Commit validated image bytes, quotas, history and outgoing events atomically.
+    pub async fn save_attachment_message(
+        &self,
+        msg: &ChatMessagePayload,
+        id: &str,
+        mime: &str,
+        data: &[u8],
+    ) -> Result<bool> {
+        self.save_message_with_attachment(msg, None, Some((id, mime, data)))
+            .await
+    }
+
+    async fn save_message_with_attachment(
+        &self,
+        msg: &ChatMessagePayload,
+        receipt: Option<(&str, &str, &str, &str)>,
+        attachment: Option<(&str, &str, &[u8])>,
+    ) -> Result<bool> {
         let event_id = uuid::Uuid::new_v4().to_string();
         let event=serde_json::json!({"type":"message.created","id":event_id,"occurred_at":crate::webhooks::now_ms(),"message":{"id":msg.message_id.chars().take(128).collect::<String>(),"id_truncated":msg.message_id.chars().count()>128,"channel_id":msg.channel_id,"sender_id":msg.sender_id,"content":msg.content.chars().take(8000).collect::<String>(),"content_truncated":msg.content.chars().count()>8000,"timestamp":msg.timestamp}}).to_string();
         macro_rules! save { ($p:expr,$lock:literal) => {{
                 let mut tx = $p.begin().await?;
                 // Serialize capacity checks and receipt inserts across concurrent publishers.
                 sqlx::query($lock).execute(&mut *tx).await?;
+                if let Some((id, mime, data)) = attachment {
+                    anyhow::ensure!(!data.is_empty() && data.len() <= 3 * 1024 * 1024, "image exceeds byte limits");
+                    let (global_count, personal_count): (i64,i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(CASE WHEN sender_id=$1 THEN 1 ELSE 0 END),0) FROM chat_attachments").bind(&msg.sender_id).fetch_one(&mut *tx).await?;
+                    anyhow::ensure!(global_count < 100_000 && personal_count < 10_000, "image attachment count quota reached");
+                    let (global, personal): (i64, i64) = sqlx::query_as("SELECT COALESCE(SUM(length(data)),0), COALESCE(SUM(CASE WHEN sender_id=$1 THEN length(data) ELSE 0 END),0) FROM chat_attachments").bind(&msg.sender_id).fetch_one(&mut *tx).await?;
+                    anyhow::ensure!(global + data.len() as i64 <= 512 * 1024 * 1024 && personal + data.len() as i64 <= 64 * 1024 * 1024, "image storage quota reached");
+                    sqlx::query("INSERT INTO chat_attachments (id,channel_id,sender_id,mime,data) VALUES ($1,$2,$3,$4,$5)").bind(id).bind(&msg.channel_id).bind(&msg.sender_id).bind(mime).bind(data).execute(&mut *tx).await?;
+                }
                 if let Some((hook, delivery, hash, token_hash)) = receipt {
                     // Lock and revalidate the credential immediately before persistence, so rotation/revocation cannot race a waiting delivery.
                     let active=sqlx::query("UPDATE webhooks SET created_at=created_at WHERE id=$1 AND token_hash=$2 AND channel_id=$3 AND revoked_at IS NULL AND direction='incoming'").bind(hook).bind(token_hash).bind(&msg.channel_id).execute(&mut *tx).await?.rows_affected();
@@ -163,6 +192,7 @@ impl Storage {
                     sqlx::query("INSERT INTO webhook_receipts(hook_id,delivery_id,body_hash,message_id,created_at) VALUES($1,$2,$3,$4,$5)").bind(hook).bind(delivery).bind(hash).bind(&msg.message_id).bind(crate::webhooks::now_ms()).execute(&mut *tx).await?;
                 }
                 let inserted=sqlx::query("INSERT INTO messages(id,channel_id,sender_id,content,timestamp,reply_to) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING").bind(&msg.message_id).bind(&msg.channel_id).bind(&msg.sender_id).bind(&msg.content).bind(msg.timestamp).bind(&msg.reply_to).execute(&mut *tx).await?.rows_affected()>0;
+                anyhow::ensure!(attachment.is_none() || inserted, "image message ID already exists");
                 if inserted {
                     let hooks=sqlx::query_as::<_,(String,)>("SELECT id FROM webhooks WHERE channel_id=$1 AND direction='outgoing' AND revoked_at IS NULL AND suspended_reason IS NULL LIMIT 32").bind(&msg.channel_id).fetch_all(&mut *tx).await?;
                     for (hook,) in hooks {

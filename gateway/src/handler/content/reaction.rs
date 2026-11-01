@@ -12,6 +12,7 @@ pub async fn handle_reaction_add(
     mut payload: ReactionPayload,
     state: &State,
 ) -> Result<()> {
+    let _access = state.access.read().await;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -27,6 +28,16 @@ pub async fn handle_reaction_add(
         return Ok(());
     }
 
+    let Some(message) = state.storage.get_message(&payload.message_id).await? else {
+        return Ok(());
+    };
+    if message.channel_id != payload.channel_id
+        || !crate::domain::channels::get_channel(&state.channels, &message.channel_id)
+            .await
+            .is_some_and(|channel| channel.kind == crate::domain::channels::ChannelKind::Text)
+    {
+        return Ok(());
+    }
     payload.user_id = sess.user_id.clone();
     state
         .storage
@@ -52,6 +63,7 @@ pub async fn handle_reaction_remove(
     mut payload: ReactionPayload,
     state: &State,
 ) -> Result<()> {
+    let _access = state.access.read().await;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -61,6 +73,16 @@ pub async fn handle_reaction_remove(
         return Ok(());
     }
 
+    let Some(message) = state.storage.get_message(&payload.message_id).await? else {
+        return Ok(());
+    };
+    if message.channel_id != payload.channel_id
+        || !crate::domain::channels::get_channel(&state.channels, &message.channel_id)
+            .await
+            .is_some_and(|channel| channel.kind == crate::domain::channels::ChannelKind::Text)
+    {
+        return Ok(());
+    }
     payload.user_id = sess.user_id.clone();
 
     // Check user owns the reaction

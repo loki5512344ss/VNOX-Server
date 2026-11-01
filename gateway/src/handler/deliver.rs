@@ -43,6 +43,28 @@ pub async fn deliver_frame(
             return Ok(());
         }
         if crate::proto::PacketId::from_u16(hdr.packet_id)
+            == Some(crate::proto::PacketId::ForumChanged)
+            && !crate::handler::forum::may_deliver(
+                state,
+                session_id,
+                &msg.data[crate::proto::PacketHeader::SIZE..],
+            )
+            .await
+        {
+            return Ok(());
+        }
+        if crate::proto::PacketId::from_u16(hdr.packet_id)
+            == Some(crate::proto::PacketId::ProfileUpdated)
+            && !crate::handler::profile::may_deliver(
+                state,
+                session_id,
+                &msg.data[crate::proto::PacketHeader::SIZE..],
+            )
+            .await
+        {
+            return Ok(());
+        }
+        if crate::proto::PacketId::from_u16(hdr.packet_id)
             == Some(crate::proto::PacketId::MediaEvent)
             && !crate::media::may_deliver(
                 state,

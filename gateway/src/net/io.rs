@@ -1,4 +1,4 @@
-//! LNEx v3 TCP framing. Frames are written directly into the TLS 1.3 stream, so there is
+//! LNEx v4 TCP framing. Frames are written directly into the TLS 1.3 stream, so there is
 //! no per frame encryption: the 12 byte header is followed by the protobuf payload and
 //! `flags` must be zero on the control plane.
 use anyhow::Result;

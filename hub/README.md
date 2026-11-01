@@ -12,6 +12,7 @@ Community messages and voice never pass through this process.
 - `/v1/info`: public issuer ID/key and honest feature availability.
 - `/`: deployment status page; `/assets/vnox-mark.svg`: approved V connection mark.
 - Durable SQLite schema and issuer identity with a private `0600` key file.
+- Account profile: `PUT /v1/account/profile` selects a unique permanent handle, edits the display name and completes registration (`user.profile_complete`; see `AUTH.md`).
 - Own avatar for signed-in web sessions: `POST`/`DELETE /v1/account/avatar`, public `GET /v1/avatars/<id>` (re-encoded 256x256 PNG in SQLite, see `AUTH.md`).
 - TLS-only SMTP transport and HTML/plain-text transactional email templates.
 
@@ -80,3 +81,6 @@ Hub. An invalid/malformed issuer file likewise fails closed. Protect the entire
 data directory, not only the JSON file. Additional account/device revocation,
 registry authorization, mailbox lifecycle and storage policies require their own
 implementation and security review before those capabilities are enabled.
+
+Community server listings are unverified browser submissions. Public reads and authenticated
+owner-managed publication are documented in [the HTTP contract](../docs/05-features/hub-server-directory.md).

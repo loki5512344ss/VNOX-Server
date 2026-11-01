@@ -1,7 +1,16 @@
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketId {
+    NodeSettingsRequest = 0x0230,
+    NodeSettingsResult = 0x0231,
+    ClientFeatures = 0x0232,
+    ForumRequest = 0x0240,
+    ForumResult = 0x0241,
+    ForumChanged = 0x0242,
     WebhookErrorResult = 0x0206,
+    AttachmentUpload = 0x0220,
+    AttachmentFetch = 0x0221,
+    AttachmentResult = 0x0222,
     MediaControl = 0x0180,
     MediaEvent = 0x0181,
     WebhookCreate = 0x0200,
@@ -29,6 +38,8 @@ pub enum PacketId {
     ChannelEdit = 0x0036,
     UserJoin = 0x0040,
     UserLeave = 0x0041,
+    ProfileUpdate = 0x0042,
+    ProfileUpdated = 0x0043,
     PermissionCheck = 0x0050,
     PermissionDeny = 0x0051,
     DmStart = 0x0060,
@@ -85,6 +96,15 @@ pub enum PacketId {
 impl PacketId {
     pub fn from_u16(v: u16) -> Option<Self> {
         match v {
+            0x0230 => Some(Self::NodeSettingsRequest),
+            0x0231 => Some(Self::NodeSettingsResult),
+            0x0232 => Some(Self::ClientFeatures),
+            0x0240 => Some(Self::ForumRequest),
+            0x0241 => Some(Self::ForumResult),
+            0x0242 => Some(Self::ForumChanged),
+            0x0220 => Some(Self::AttachmentUpload),
+            0x0221 => Some(Self::AttachmentFetch),
+            0x0222 => Some(Self::AttachmentResult),
             0x0206 => Some(Self::WebhookErrorResult),
             0x0180 => Some(Self::MediaControl),
             0x0181 => Some(Self::MediaEvent),
@@ -113,6 +133,8 @@ impl PacketId {
             0x0036 => Some(Self::ChannelEdit),
             0x0040 => Some(Self::UserJoin),
             0x0041 => Some(Self::UserLeave),
+            0x0042 => Some(Self::ProfileUpdate),
+            0x0043 => Some(Self::ProfileUpdated),
             0x0050 => Some(Self::PermissionCheck),
             0x0051 => Some(Self::PermissionDeny),
             0x0060 => Some(Self::DmStart),

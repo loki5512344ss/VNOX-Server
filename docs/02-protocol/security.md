@@ -1,6 +1,6 @@
 # Security
 
-> **LNEx v3 status.** TCP traffic runs over TLS 1.3.
+> **LNEx v4 status.** TCP traffic runs over TLS 1.3.
 > UDP voice path is still plaintext (Phase 2). See
 > [features/encryption.md](../05-features/encryption.md) for details.
 
@@ -31,7 +31,7 @@ The threat model covers:
 
 ## Encryption
 
-TCP control traffic is protected by **TLS 1.3** (rustls, ALPN `vnox-lnex/3`). The earlier
+TCP control traffic is protected by **TLS 1.3** (rustls, ALPN `vnox-lnex/4`). The earlier
 LNEx v2 per-frame ChaCha20-Poly1305 layer is removed. Trust model, certificate handling,
 channel binding and version bump: see [tls.md](tls.md).
 
@@ -116,3 +116,7 @@ temporary ban depending on node configuration.
 - rotate node keypair on suspected compromise
 
 See `03-server/operations.md` for hardening checklist.
+
+LNEx v4 additionally requires a short-lived, issuer-signed Central account proof
+bound to the client Ed25519 key, before any session or user write. Private mode
+has the same requirement. See [Central account admission](central-account.md).

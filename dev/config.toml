@@ -3,6 +3,10 @@ name    = "dev-node"
 address = "127.0.0.1"
 
 [gateway]
+# Central account UUIDs explicitly authorized for global channel management.
+# Device public keys and nicknames are not accepted here.
+admin_account_ids = []
+
 bind                = "127.0.0.1:7600"
 max_connections     = 100
 session_timeout     = 600
@@ -12,12 +16,18 @@ admin_bind          = "127.0.0.1:7601"
 message_rate_per_sec = 5
 # Burst size for the token bucket.
 message_rate_burst   = 10
-# TLS 1.3 is always on (LNEx v3). With neither option below the gateway generates
+# TLS 1.3 is always on (LNEx v4). With neither option below the gateway generates
 # a self-signed certificate in <data_dir>/tls/ (key = server identity) and prints its
 # SPKI SHA-256 fingerprint at startup. Clients pin it on first use.
 # For a public CA certificate (for example Let's Encrypt) set both paths and restart on renewal:
 # tls_cert_path = "/etc/letsencrypt/live/chat.example.org/fullchain.pem"
 # tls_key_path  = "/etc/letsencrypt/live/chat.example.org/privkey.pem"
+
+# Required for account admission: copy the issuer UUID/public key from your trusted
+# Central operator. No configured issuer means every client admission is rejected.
+# [gateway.central_account]
+# issuer = "<Central issuer UUID>"
+# public_key = "<64-character Ed25519 public key hex>"
 
 [voice]
 bind = "127.0.0.1:7700"

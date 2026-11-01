@@ -19,6 +19,7 @@ pub struct RateLimiter {
 
 struct Bucket {
     tokens: f32,
+    fetch_tokens: f32,
     last_refill: Instant,
 }
 
@@ -34,7 +35,17 @@ impl RateLimiter {
     /// Try to consume one token. Returns `true` if allowed, `false` if rate-limited.
     /// Lazily creates a bucket for new sessions.
     pub fn try_consume(&self, session_id: &str) -> bool {
-        if self.rate_per_sec <= 0.0 {
+        self.consume(session_id, false)
+    }
+
+    /// Separate image-download budget within the same live session entry.
+    /// Fifty initial tokens cover one history page without spending chat tokens.
+    pub fn try_consume_attachment_fetch(&self, session_id: &str) -> bool {
+        self.consume(session_id, true)
+    }
+
+    fn consume(&self, session_id: &str, attachment_fetch: bool) -> bool {
+        if !attachment_fetch && self.rate_per_sec <= 0.0 {
             return true;
         }
         let mut guard = self.inner.lock().unwrap();
@@ -43,14 +54,21 @@ impl RateLimiter {
             .entry(session_id.to_string())
             .or_insert_with(|| Bucket {
                 tokens: self.burst as f32,
+                fetch_tokens: 50.0,
                 last_refill: now,
             });
         // Refill
         let elapsed = now.duration_since(bucket.last_refill).as_secs_f32();
         bucket.tokens = (bucket.tokens + elapsed * self.rate_per_sec).min(self.burst as f32);
+        bucket.fetch_tokens = (bucket.fetch_tokens + elapsed * 4.0).min(50.0);
         bucket.last_refill = now;
-        if bucket.tokens >= 1.0 {
-            bucket.tokens -= 1.0;
+        let tokens = if attachment_fetch {
+            &mut bucket.fetch_tokens
+        } else {
+            &mut bucket.tokens
+        };
+        if *tokens >= 1.0 {
+            *tokens -= 1.0;
             true
         } else {
             false
@@ -103,6 +121,23 @@ mod tests {
         for _ in 0..100 {
             assert!(r.try_consume("s1"));
         }
+    }
+
+    #[test]
+    fn image_history_budget_is_separate_and_removed_with_session() {
+        let r = RateLimiter::new(0.1, 1);
+        for _ in 0..50 {
+            assert!(r.try_consume_attachment_fetch("s1"));
+        }
+        assert!(!r.try_consume_attachment_fetch("s1"));
+        assert!(
+            r.try_consume("s1"),
+            "downloads must not consume chat tokens"
+        );
+        assert!(!r.try_consume("s1"));
+        assert!(r.try_consume_attachment_fetch("s2"));
+        r.remove("s1");
+        assert!(r.try_consume_attachment_fetch("s1"));
     }
 
     #[test]

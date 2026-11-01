@@ -14,6 +14,7 @@ pub struct User {
     pub handle: String,
     pub display_name: String,
     pub avatar_url: Option<String>,
+    pub profile_complete: bool,
 }
 
 pub fn hash(value: &str) -> String {
@@ -79,40 +80,21 @@ pub async fn consume_attempt(
 }
 
 pub async fn upsert_identity(pool: &SqlitePool, profile: &GitHubProfile) -> anyhow::Result<User> {
-    let name = profile
-        .name
-        .as_deref()
-        .unwrap_or(&profile.login)
-        .chars()
-        .take(100)
-        .collect::<String>();
-    let avatar = profile.avatar_url.as_deref().filter(|value| {
-        url::Url::parse(value).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.host_str() == Some("avatars.githubusercontent.com")
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
-    });
-    upsert_external(pool, "github.com", &profile.id.to_string(), &name, avatar).await
+    // Provider names and photos never select the public VNOX profile.
+    upsert_external(pool, "github.com", &profile.id.to_string()).await
 }
 
 /// Account for a verified, normalized email address. The display name is deliberately
 /// neutral: the local part of an address must never become a public profile string.
 pub async fn upsert_email_identity(pool: &SqlitePool, email: &str) -> anyhow::Result<User> {
-    upsert_external(pool, "email", email, "Vnox user", None).await
+    upsert_external(pool, "email", email).await
 }
 
-async fn upsert_external(
-    pool: &SqlitePool,
-    provider: &str,
-    subject: &str,
-    name: &str,
-    avatar: Option<&str>,
-) -> anyhow::Result<User> {
+async fn upsert_external(pool: &SqlitePool, provider: &str, subject: &str) -> anyhow::Result<User> {
     if let Some(user) = lookup_identity(pool, provider, subject).await? {
         return Ok(user);
     }
+    let name = super::nicknames::generate();
     let id = Uuid::new_v4();
     // Generated stable handle avoids claiming a privileged/reused handle from another provider.
     let handle = format!("u_{}", id.simple());
@@ -124,9 +106,13 @@ async fn upsert_external(
     .bind(handle)
     .bind(now())
     .bind(name)
-    .bind(avatar)
+    .bind(None::<&str>)
     .execute(&mut *transaction)
     .await?;
+    sqlx::query("INSERT INTO account_onboarding(user_id) VALUES(?)")
+        .bind(id.to_string())
+        .execute(&mut *transaction)
+        .await?;
     let inserted = sqlx::query("INSERT INTO external_identities(provider,subject,user_id,linked_at) VALUES(?,?,?,?) ON CONFLICT(provider,subject) DO NOTHING")
         .bind(provider).bind(subject).bind(id.to_string()).bind(now()).execute(&mut *transaction).await?;
     if inserted.rows_affected() == 0 {
@@ -144,8 +130,8 @@ async fn lookup_identity(
     provider: &str,
     subject: &str,
 ) -> anyhow::Result<Option<User>> {
-    // The own avatar (same-origin path) wins over the provider URL kept on the account.
-    Ok(sqlx::query_as("SELECT a.user_id,a.handle,a.display_name,COALESCE('/v1/avatars/'||v.id,a.avatar_url) AS avatar_url FROM accounts a LEFT JOIN avatars v ON v.user_id=a.user_id JOIN external_identities e ON e.user_id=a.user_id WHERE e.provider=? AND e.subject=?")
+    // Only same-origin own or generated avatars are exposed, including for legacy accounts.
+    Ok(sqlx::query_as("SELECT a.user_id,a.handle,a.display_name,a.profile_complete,COALESCE('/v1/avatars/'||v.id,'/v1/avatars/default-v2/'||a.user_id) AS avatar_url FROM accounts a LEFT JOIN avatars v ON v.user_id=a.user_id JOIN external_identities e ON e.user_id=a.user_id WHERE e.provider=? AND e.subject=?")
         .bind(provider).bind(subject).fetch_optional(pool).await?)
 }
 
@@ -168,8 +154,9 @@ pub async fn get_session(
         display_name: String,
         avatar_url: Option<String>,
         csrf_token: String,
+        profile_complete: bool,
     }
-    let row: Option<Row> = sqlx::query_as("SELECT a.user_id,a.handle,a.display_name,COALESCE('/v1/avatars/'||v.id,a.avatar_url) AS avatar_url,s.csrf_token FROM web_sessions s JOIN accounts a ON a.user_id=s.user_id LEFT JOIN avatars v ON v.user_id=a.user_id WHERE s.token_hash=? AND s.expires_at>?")
+    let row: Option<Row> = sqlx::query_as("SELECT a.user_id,a.handle,a.display_name,a.profile_complete,COALESCE('/v1/avatars/'||v.id,'/v1/avatars/default-v2/'||a.user_id) AS avatar_url,s.csrf_token FROM web_sessions s JOIN accounts a ON a.user_id=s.user_id LEFT JOIN avatars v ON v.user_id=a.user_id WHERE s.token_hash=? AND s.expires_at>?")
         .bind(hash(session)).bind(now()).fetch_optional(pool).await?;
     Ok(row.map(|r| {
         (
@@ -178,8 +165,19 @@ pub async fn get_session(
                 handle: r.handle,
                 display_name: r.display_name,
                 avatar_url: r.avatar_url,
+                profile_complete: r.profile_complete,
             },
             r.csrf_token,
         )
     }))
+}
+
+/// Only accounts created after onboarding was introduced have pending rows.
+pub async fn onboarding_pending(pool: &SqlitePool, user_id: &str) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account_onboarding WHERE user_id=? AND decided_at IS NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?)
 }

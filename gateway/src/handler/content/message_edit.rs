@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub async fn handle_message_edit(session_id: &str, payload: &[u8], state: &State) -> Result<()> {
+    let _access = state.access.read().await;
     let edit = crate::proto::MessageEditPayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
@@ -30,6 +31,14 @@ pub async fn handle_message_edit(session_id: &str, payload: &[u8], state: &State
         Some(m) => m,
         None => return Ok(()),
     };
+
+    if msg.channel_id != edit.channel_id
+        || !crate::domain::channels::get_channel(&state.channels, &msg.channel_id)
+            .await
+            .is_some_and(|channel| channel.kind == crate::domain::channels::ChannelKind::Text)
+    {
+        return Ok(());
+    }
 
     state
         .storage
@@ -61,6 +70,7 @@ pub async fn handle_message_edit(session_id: &str, payload: &[u8], state: &State
 }
 
 pub async fn handle_message_delete(session_id: &str, payload: &[u8], state: &State) -> Result<()> {
+    let _access = state.access.read().await;
     let delete = MessageDeletePayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
@@ -77,6 +87,16 @@ pub async fn handle_message_delete(session_id: &str, payload: &[u8], state: &Sta
         return Ok(());
     }
 
+    let Some(message) = state.storage.get_message(&delete.message_id).await? else {
+        return Ok(());
+    };
+    if message.channel_id != delete.channel_id
+        || !crate::domain::channels::get_channel(&state.channels, &message.channel_id)
+            .await
+            .is_some_and(|channel| channel.kind == crate::domain::channels::ChannelKind::Text)
+    {
+        return Ok(());
+    }
     state.storage.delete_message(&delete.message_id).await?;
 
     let _ = state.broadcast.send(BroadcastMsg {

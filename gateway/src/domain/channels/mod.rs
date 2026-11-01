@@ -1,6 +1,6 @@
 pub mod ops;
 
-pub use ops::{create, delete, get_channel, join, leave, list, members, rename};
+pub use ops::{create, delete, get_channel, join, leave, list, members, rename, set_layout};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -10,6 +10,8 @@ use tokio::sync::RwLock;
 pub enum ChannelKind {
     Text,
     Voice,
+    Category,
+    Forum,
 }
 
 impl ChannelKind {
@@ -17,6 +19,8 @@ impl ChannelKind {
         match self {
             Self::Text => "text",
             Self::Voice => "voice",
+            Self::Category => "category",
+            Self::Forum => "forum",
         }
     }
 }
@@ -27,6 +31,8 @@ pub struct Channel {
     pub name: String,
     pub kind: ChannelKind,
     pub guild_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub position: i32,
     pub members: HashSet<String>,
 }
 
@@ -41,6 +47,8 @@ pub fn new_store() -> ChannelStore {
             name: "general".into(),
             kind: ChannelKind::Text,
             guild_id: None,
+            parent_id: None,
+            position: 0,
             members: HashSet::new(),
         },
     );
@@ -51,6 +59,8 @@ pub fn new_store() -> ChannelStore {
             name: "voice".into(),
             kind: ChannelKind::Voice,
             guild_id: None,
+            parent_id: None,
+            position: 0,
             members: HashSet::new(),
         },
     );

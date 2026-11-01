@@ -4,8 +4,11 @@ pub mod deliver;
 pub mod direct_message;
 pub mod dispatch;
 pub mod e2ee;
+pub mod forum;
 pub mod friends;
 pub mod guild;
+pub mod node_settings;
+pub mod profile;
 pub mod run;
 
 pub use dispatch::dispatch;

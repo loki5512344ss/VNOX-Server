@@ -75,6 +75,12 @@ pub struct NodeConfig {
 
 #[derive(Debug, Deserialize)]
 pub struct GatewayConfig {
+    /// Operator-selected Central account UUIDs allowed to manage global node channels.
+    #[serde(default)]
+    pub admin_account_ids: Vec<String>,
+    /// Trusted Central issuer. Missing trust fails closed for every account admission.
+    #[serde(default)]
+    pub central_account: Option<CentralAccountConfig>,
     pub bind: String,
     pub max_connections: Option<usize>,
     pub session_timeout: Option<u64>,
@@ -90,7 +96,7 @@ pub struct GatewayConfig {
     /// Defaults to 10.
     #[serde(default)]
     pub message_rate_burst: Option<u32>,
-    /// Deprecated. TLS 1.3 is always on since LNEx v3. `true` is accepted with a warning,
+    /// Deprecated. TLS 1.3 is always on since LNEx v4. `true` is accepted with a warning,
     /// `false` is a startup error because plaintext is no longer supported.
     #[serde(default)]
     pub tls_enabled: Option<bool>,
@@ -103,12 +109,54 @@ pub struct GatewayConfig {
     pub tls_key_path: Option<String>,
 }
 
+/// Explicit account proof trust anchor; never accepted from a client or discovered over HTTP.
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CentralAccountConfig {
+    pub issuer: String,
+    pub public_key: String,
+}
+
 impl GatewayConfig {
+    /// Validate the explicit account allowlist before opening the gateway listener.
+    pub fn validate_admin_accounts(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.admin_account_ids.len() <= 256,
+            "gateway.admin_account_ids has more than 256 entries"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for account in &self.admin_account_ids {
+            let id = uuid::Uuid::parse_str(account).map_err(|_| {
+                anyhow::anyhow!("gateway.admin_account_ids must contain Central account UUIDs")
+            })?;
+            anyhow::ensure!(
+                !id.is_nil(),
+                "gateway.admin_account_ids cannot contain the nil UUID"
+            );
+            anyhow::ensure!(
+                seen.insert(id),
+                "gateway.admin_account_ids contains a duplicate account UUID"
+            );
+        }
+        Ok(())
+    }
+    /// This capability is tied to the admitted Central subject, never a name or device key.
+    pub fn is_node_admin(&self, account_id: &str) -> bool {
+        let Ok(account_id) = uuid::Uuid::parse_str(account_id) else {
+            return false;
+        };
+        !account_id.is_nil()
+            && self
+                .admin_account_ids
+                .iter()
+                .any(|id| uuid::Uuid::parse_str(id).ok() == Some(account_id))
+    }
+
     /// Reject configurations that would weaken or break the mandatory TLS 1.3 listener.
     pub fn validate_tls(&self) -> Result<()> {
         if self.tls_enabled == Some(false) {
             anyhow::bail!(
-                "gateway.tls_enabled = false is no longer supported: LNEx v3 requires TLS 1.3; remove the option"
+                "gateway.tls_enabled = false is no longer supported: LNEx v4 requires TLS 1.3; remove the option"
             );
         }
         if self.tls_cert_path.is_some() != self.tls_key_path.is_some() {
@@ -140,7 +188,10 @@ pub fn load() -> Result<Config> {
     let text = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("cannot read config {path}: {e}"))?;
 
-    toml::from_str(&text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))
+    let config: Config =
+        toml::from_str(&text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+    config.gateway.validate_admin_accounts()?;
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -151,6 +202,35 @@ mod tests {
         toml::from_str(&format!("bind = \"127.0.0.1:0\"\n{extra}")).unwrap()
     }
 
+    #[test]
+    fn node_admin_allowlist_accepts_only_explicit_non_nil_account_uuids() {
+        let none = gateway("");
+        none.validate_admin_accounts().unwrap();
+        assert!(!none.is_node_admin("nick"));
+        for invalid in [
+            "nickname".to_owned(),
+            "a".repeat(64),
+            uuid::Uuid::nil().to_string(),
+        ] {
+            assert!(
+                gateway(&format!("admin_account_ids = [\"{invalid}\"]"))
+                    .validate_admin_accounts()
+                    .is_err()
+            );
+        }
+        let account = uuid::Uuid::new_v4();
+        let valid = gateway(&format!("admin_account_ids = [\"{account}\"]"));
+        valid.validate_admin_accounts().unwrap();
+        assert!(valid.is_node_admin(&account.to_string()));
+        assert!(!valid.is_node_admin(&uuid::Uuid::new_v4().to_string()));
+        assert!(
+            gateway(&format!(
+                "admin_account_ids = [\"{account}\",\"{account}\"]"
+            ))
+            .validate_admin_accounts()
+            .is_err()
+        );
+    }
     #[test]
     fn tls_defaults_to_generated_certificate() {
         gateway("").validate_tls().unwrap();

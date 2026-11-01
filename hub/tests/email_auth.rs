@@ -288,7 +288,12 @@ async fn full_flow_creates_neutral_account_and_session() {
     }
     let json: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["authenticated"], true);
-    assert_eq!(json["user"]["display_name"], "Vnox user");
+    let initial_name = json["user"]["display_name"].as_str().unwrap();
+    let (word, digits) = initial_name.rsplit_once('_').unwrap();
+    assert!(word.chars().all(|c| ('а'..='я').contains(&c) || c == 'ё'));
+    assert_eq!(digits.len(), 4);
+    assert!(digits.bytes().all(|c| c.is_ascii_digit()));
+    assert_eq!(json["onboarding_pending"], true);
     let handle = json["user"]["handle"].as_str().unwrap();
     assert!(handle.starts_with("u_") && !handle.contains("alice"));
     assert!(!body.to_lowercase().contains("alice"));

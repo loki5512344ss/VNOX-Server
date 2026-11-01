@@ -6,6 +6,8 @@
 //! resized and written again as a fresh PNG. A fresh PNG carries no EXIF, GPS, ICC, text or
 //! other ancillary chunks from the source, so metadata cannot survive.
 
+mod monsters;
+
 use std::io::Cursor;
 
 use image::{
@@ -149,17 +151,87 @@ pub async fn fetch(pool: &SqlitePool, id: &str) -> anyhow::Result<Option<(String
     )
 }
 
-/// The provider avatar kept on the account, if any.
-pub async fn provider_url(pool: &SqlitePool, user_id: &str) -> anyhow::Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT avatar_url FROM accounts WHERE user_id=?")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten(),
-    )
+/// Same-origin default, derived only from a public account identifier. No provider image.
+pub fn default_url(user_id: &str) -> String {
+    format!("/v1/avatars/default-v2/{user_id}")
+}
+
+/// A bounded, deterministic mirrored mosaic. The endpoint never looks up an account,
+/// so it cannot reveal whether an identifier is registered. Keep this algorithm stable:
+/// generated images are immutable and may be cached by browsers.
+pub fn default_png(user_id: &str) -> Result<Vec<u8>, AvatarError> {
+    let digest = Sha256::digest(format!("vnox-default-avatar-v1:{user_id}"));
+    let foreground = image::Rgb([
+        128 + digest[0] / 2,
+        128 + digest[1] / 2,
+        128 + digest[2] / 2,
+    ]);
+    let mut pixels =
+        image::RgbImage::from_pixel(OUTPUT_SIDE, OUTPUT_SIDE, image::Rgb([35, 35, 37]));
+    for y in 0..5_u32 {
+        for x in 0..3_u32 {
+            if digest[(3 + y * 3 + x) as usize] & 1 == 0 {
+                continue;
+            }
+            for mirrored in [x, 4 - x] {
+                for py in 28 + y * 40..28 + (y + 1) * 40 {
+                    for px in 28 + mirrored * 40..28 + (mirrored + 1) * 40 {
+                        pixels.put_pixel(px, py, foreground);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(
+            pixels.as_raw(),
+            OUTPUT_SIDE,
+            OUTPUT_SIDE,
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|_| AvatarError::Invalid)?;
+    Ok(out)
+}
+
+/// Versioned original pixel monsters. Keep v1 rendering unchanged for immutable cached URLs.
+pub fn default_v2_png(user_id: &str) -> Result<Vec<u8>, AvatarError> {
+    let pixels = monsters::render(user_id);
+    let mut output = Vec::new();
+    PngEncoder::new(&mut output)
+        .write_image(
+            pixels.as_raw(),
+            OUTPUT_SIDE,
+            OUTPUT_SIDE,
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|_| AvatarError::Invalid)?;
+    Ok(output)
 }
 
 pub fn url_path(id: &str) -> String {
     format!("/v1/avatars/{id}")
+}
+
+#[cfg(test)]
+mod generated_v2_tests {
+    use super::*;
+    #[test]
+    fn monsters_are_stable_bounded_distinct_and_preserve_the_old_renderer() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let png = default_v2_png(id).unwrap();
+        assert_eq!(png, default_v2_png(id).unwrap());
+        assert_ne!(png, default_png(id).unwrap());
+        let image = image::load_from_memory(&png).unwrap();
+        assert_eq!((image.width(), image.height()), (256, 256));
+        assert!(png.len() < 16 * 1024);
+        let variants: std::collections::HashSet<_> = (1..=64)
+            .map(|index| {
+                content_id(
+                    &default_v2_png(&format!("00000000-0000-4000-8000-{index:012x}")).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(variants.len(), 64);
+    }
 }

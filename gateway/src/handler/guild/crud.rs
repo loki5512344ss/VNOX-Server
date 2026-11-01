@@ -88,6 +88,18 @@ pub async fn handle_guild_delete(
         return Ok(());
     }
 
+    if state.storage.guild_has_forum_topics(&req.guild_id).await? {
+        drop(guard);
+        send_err(
+            stream,
+            seq,
+            crate::proto::ErrorCode::PermissionDenied,
+            "guild contains forum topics; deletion is disabled to preserve them",
+        )
+        .await?;
+        return Ok(());
+    }
+
     crate::handler::channel::revoke_guild_access(state, &req.guild_id, None).await;
     state.storage.delete_guild(&req.guild_id).await?;
     state

@@ -1,6 +1,7 @@
 pub mod create;
 pub mod edit;
 pub mod join;
+mod layout;
 pub mod leave;
 
 pub use create::{handle_channel_create, handle_channel_delete, handle_channel_list};
@@ -15,6 +16,14 @@ use crate::{
 
 pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) {
     if let Some(sess) = crate::domain::session::get(&state.sessions, session_id).await {
+        // Membership is session-scoped; a device remains until its last subscription leaves.
+        for sid in crate::domain::channels::members(&state.channels, channel_id).await {
+            if let Some(other) = crate::domain::session::get(&state.sessions, &sid).await
+                && other.user_id == sess.user_id
+            {
+                return;
+            }
+        }
         let p = UserLeavePayload {
             channel_id: channel_id.into(),
             user_id: sess.user_id.clone(),
@@ -85,7 +94,33 @@ pub async fn revoke_guild_access(state: &State, guild: &str, user: Option<&str>)
     }
 }
 
-/// Global channels have no modeled server administrator: authenticated users cannot mutate them.
+/// Unknown structural kinds stay hidden from legacy clients that never opted in.
+pub(super) fn visible_kind(
+    kind: &crate::domain::channels::ChannelKind,
+    session: &crate::domain::session::Session,
+) -> bool {
+    use crate::domain::channels::ChannelKind;
+    match kind {
+        ChannelKind::Category => session.client_features.channel_structure,
+        ChannelKind::Forum => session.client_features.forums,
+        ChannelKind::Text | ChannelKind::Voice => true,
+    }
+}
+
+/// Node capability is scoped to this exact authenticated account session. Device-key
+/// lookup could accidentally inherit a different account's concurrently admitted role.
+pub(super) async fn may_manage_session(
+    state: &State,
+    session: &crate::domain::session::Session,
+    guild: Option<&str>,
+) -> anyhow::Result<bool> {
+    if guild.is_none() {
+        return Ok(state.config.gateway.is_node_admin(&session.account_id));
+    }
+    may_manage(state, &session.user_id, guild).await
+}
+
+/// Guild authorization retains its existing device ownership/role model.
 pub(super) async fn may_manage(
     state: &State,
     user: &str,
@@ -124,7 +159,7 @@ pub(super) async fn denied(
         seq,
         &to_payload(&crate::proto::ErrorPayload {
             code: crate::proto::ErrorCode::PermissionDenied as u32,
-            message: "guild MANAGE_CHANNELS permission required".into(),
+            message: "node administrator or guild MANAGE_CHANNELS permission required".into(),
         }),
     )
     .await
@@ -232,15 +267,39 @@ pub async fn recheck_voice_permissions(
     Ok(())
 }
 
-/// Metadata is addressed only to currently persisted guild members, including non-subscribers.
+/// Queue global metadata while the caller still serializes its channel mutation.
+/// This helper performs no socket I/O and never reacquires the access lock.
+pub(super) fn notify_global(state: &State, exclude: Option<&str>, data: Vec<u8>) {
+    let _ = state.broadcast.send(BroadcastMsg {
+        channel_id: None,
+        exclude_session: exclude.map(str::to_owned),
+        target_session_id: None,
+        data,
+    });
+}
+
+/// Global metadata is public to authenticated sessions; guild metadata is restricted to persisted members.
 pub(super) async fn notify_guild(
     state: &State,
     guild: Option<&str>,
     exclude: Option<&str>,
     data: Vec<u8>,
 ) -> anyhow::Result<()> {
-    let Some(guild) = guild else { return Ok(()) };
     let _access = state.access.read().await;
+    notify_scope_locked(state, guild, exclude, data).await
+}
+
+/// Caller holds the access guard so a mutation and its metadata queue remain ordered.
+pub(super) async fn notify_scope_locked(
+    state: &State,
+    guild: Option<&str>,
+    exclude: Option<&str>,
+    data: Vec<u8>,
+) -> anyhow::Result<()> {
+    let Some(guild) = guild else {
+        notify_global(state, exclude, data);
+        return Ok(());
+    };
     let members = state.storage.list_guild_members(guild).await?;
     let sessions: Vec<_> = state
         .sessions
@@ -274,9 +333,21 @@ pub async fn may_deliver_metadata(
     payload: &[u8],
 ) -> bool {
     use prost::Message;
+    let Some(recipient_session) = crate::domain::session::get(&state.sessions, recipient).await
+    else {
+        return false;
+    };
     let guild = match packet {
         PacketId::ChannelCreate => match crate::proto::ChannelCreatePayload::decode(payload) {
-            Ok(message) => message.guild_id,
+            Ok(message) => {
+                if (message.kind == "category"
+                    && !recipient_session.client_features.channel_structure)
+                    || (message.kind == "forum" && !recipient_session.client_features.forums)
+                {
+                    return false;
+                }
+                message.guild_id
+            }
             Err(_) => return false,
         },
         PacketId::ChannelEdit => match crate::proto::ChannelEditPayload::decode(payload) {
@@ -284,7 +355,12 @@ pub async fn may_deliver_metadata(
                 match crate::domain::channels::get_channel(&state.channels, &message.channel_id)
                     .await
                 {
-                    Some(channel) => channel.guild_id,
+                    Some(channel) => {
+                        if !visible_kind(&channel.kind, &recipient_session) {
+                            return false;
+                        }
+                        channel.guild_id
+                    }
                     None => return false,
                 }
             }
@@ -302,3 +378,6 @@ pub async fn may_deliver_metadata(
         .await
         .is_ok_and(|guilds| guilds.iter().any(|g| g.id == guild))
 }
+
+#[cfg(test)]
+mod admin_tests;

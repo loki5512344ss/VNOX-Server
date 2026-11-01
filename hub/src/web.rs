@@ -77,6 +77,8 @@ async fn info(State(state): State<Arc<HubState>>) -> Json<Value> {
         "capabilities": {
             "email_auth": if state.auth.email_enabled() { "enabled" } else { "not_enabled" },
             "github_auth": if state.auth.configured() { "enabled" } else { "not_enabled" },
+            "account_profile": "enabled",
+            "community_directory": "enabled",
             "server_registry": "not_enabled",
             "friends": "not_enabled",
             "direct_messages": "not_enabled",

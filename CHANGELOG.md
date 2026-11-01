@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added: Hub profile and registration completion
+
+- Authenticated `PUT /v1/account/profile`: choose a case-insensitive unique handle once, edit the display name, and expose `profile_complete` in login/session responses.
+- Profile writes require exact Origin and session CSRF, have a 1 KiB body limit and independent account/source hourly budgets. Concurrent handle claims and selections from multiple sessions are atomic.
+- Migration `0006_account_profile.sql` preserves existing identities and marks generated profiles incomplete. The new unique index rejects conflicting case variants in manually modified legacy databases.
+- Added profile API integration tests and refreshed server status, next milestones and standalone voice deployment limitations. Desktop authorization and gateway account enforcement remain separate work.
+
 ### Changed (breaking): LNEx v3, TLS 1.3 on the TCP control plane
 - The custom X25519 + HKDF + ChaCha20-Poly1305 layer on TCP is removed. The gateway listens with TLS 1.3 only (rustls, ALPN `vnox-lnex/3`); there is no plaintext, TLS 1.2 or LNEx v2 mode.
 - Protocol version bumped `v2` to `v3`. `Hello.server_eph_pubkey` and `Auth.client_eph_pubkey` are reserved. Old clients cannot connect and old gateways are refused by new clients with an explicit error.

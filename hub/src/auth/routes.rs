@@ -8,13 +8,18 @@ use axum::{
     extract::{DefaultBodyLimit, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use cookie::{Cookie, SameSite};
 use oauth2::{CsrfToken, PkceCodeChallenge};
 use serde::Deserialize;
 use serde_json::json;
 mod avatar;
+mod desktop;
+mod desktop_avatar;
+mod directory;
+mod onboarding;
+mod profile;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 const BROWSER: &str = "__Host-vnox_oauth";
@@ -22,6 +27,31 @@ const EMAIL_BROWSER: &str = "__Host-vnox_email";
 const SESSION: &str = "__Host-vnox_session";
 pub fn router() -> Router<Arc<HubState>> {
     Router::new()
+        .route("/v1/auth/desktop/start", post(desktop::start))
+        .route("/v1/auth/desktop/request", get(desktop::request))
+        .route("/v1/auth/desktop/approve", post(desktop::approve))
+        .route("/v1/auth/desktop/poll", post(desktop::poll))
+        .route("/v1/auth/desktop/cancel", post(desktop::cancel))
+        .route("/v1/auth/desktop/refresh", post(desktop::refresh))
+        .route("/v1/auth/desktop/revoke", post(desktop::revoke))
+        .layer(DefaultBodyLimit::max(4096))
+        .route(
+            "/v1/auth/desktop/profile",
+            post(desktop_avatar::mutate).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/auth/desktop/avatar",
+            post(desktop_avatar::mutate)
+                .delete(desktop_avatar::mutate)
+                .layer(DefaultBodyLimit::max(crate::avatar::MAX_UPLOAD_BYTES)),
+        )
+        .route(
+            "/v1/servers",
+            get(directory::list)
+                .post(directory::create)
+                .layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/v1/servers/{id}", axum::routing::delete(directory::remove))
         .route("/v1/auth/github/start", get(start))
         .route("/v1/auth/github/callback", get(callback))
         .route(
@@ -38,7 +68,24 @@ pub fn router() -> Router<Arc<HubState>> {
             "/v1/account/avatar",
             post(avatar::upload).delete(avatar::remove),
         )
+        .route(
+            "/v1/account/onboarding",
+            post(onboarding::decide).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/account/display-name",
+            post(onboarding::rename).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/avatars/default-v2/{user_id}",
+            get(avatar::generated_v2),
+        )
         .route("/v1/avatars/{id}", get(avatar::serve))
+        .route("/v1/avatars/default/{user_id}", get(avatar::generated))
+        .route(
+            "/v1/account/profile",
+            put(profile::update).layer(DefaultBodyLimit::max(1024)),
+        )
 }
 fn failure(status: StatusCode, code: &'static str) -> Response {
     (status, Json(json!({"error":code}))).into_response()
@@ -323,8 +370,13 @@ async fn email_verify(
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     };
     drop_old_session(auth, &headers).await;
-    let mut response =
-        Json(json!({"authenticated":true,"user":user,"csrf_token":csrf})).into_response();
+    let Ok(pending) = store::onboarding_pending(&auth.pool, &user.user_id).await else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    };
+    let mut response = Json(
+        json!({"authenticated":true,"user":user,"csrf_token":csrf,"onboarding_pending":pending}),
+    )
+    .into_response();
     set_cookie(&mut response, SESSION, token, store::SESSION_TTL);
     set_cookie(&mut response, EMAIL_BROWSER, String::new(), 0);
     response
@@ -333,7 +385,11 @@ async fn session(State(state): State<Arc<HubState>>, headers: HeaderMap) -> Resp
     if let Some(token) = cookie(&headers, SESSION) {
         match store::get_session(&state.auth.pool, &token).await {
             Ok(Some((user, csrf))) => {
-                return Json(json!({"authenticated":true,"user":user,"csrf_token":csrf}))
+                let Ok(pending) = store::onboarding_pending(&state.auth.pool, &user.user_id).await
+                else {
+                    return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+                };
+                return Json(json!({"authenticated":true,"user":user,"csrf_token":csrf,"onboarding_pending":pending}))
                     .into_response();
             }
             Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later"),

@@ -212,6 +212,7 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
         &to_payload(&ChannelEditPayload {
             channel_id: "managed".into(),
             channel_name: "stolen".into(),
+            ..Default::default()
         }),
         &state,
     )
@@ -497,6 +498,7 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
         channel_name: "Private name".into(),
         kind: "text".into(),
         guild_id: Some(guild.clone()),
+        ..Default::default()
     };
     crate::handler::channel::handle_channel_create(
         &mut stream,
@@ -514,6 +516,7 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
         &to_payload(&ChannelEditPayload {
             channel_id: creation.channel_id.clone(),
             channel_name: "Renamed privately".into(),
+            ..Default::default()
         }),
         &state,
     )
@@ -675,4 +678,69 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
             .is_err(),
         "history queued before a guild kick must not be delivered afterwards"
     );
+}
+
+#[tokio::test]
+async fn repeated_device_sessions_leave_only_after_last_subscription_in_either_order() {
+    for reverse in [false, true] {
+        let (state, first) = fixture().await;
+        let second = session::create(&state.sessions, "visitor".into(), "Visitor".into()).await;
+        channels::join(&state.channels, "general", &second.session_id).await;
+        let mut events = state.broadcast.subscribe();
+        let order = if reverse {
+            [second.session_id, first]
+        } else {
+            [first, second.session_id]
+        };
+        channels::leave(&state.channels, "general", &order[0]).await;
+        broadcast_leave(&state, "general", &order[0]).await;
+        assert!(
+            events.try_recv().is_err(),
+            "remaining session must retain member"
+        );
+        assert_eq!(channels::members(&state.channels, "general").await.len(), 1);
+        channels::leave(&state.channels, "general", &order[1]).await;
+        broadcast_leave(&state, "general", &order[1]).await;
+        assert!(events.try_recv().is_ok(), "last session must emit leave");
+    }
+}
+
+#[tokio::test]
+async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
+    use prost::Message;
+    let (state, first) = fixture().await;
+    let account = "c3ebd30f-6bb4-4c31-9016-bec57e986c93";
+    {
+        let mut sessions = state.sessions.write().await;
+        let first = sessions.get_mut(&first).unwrap();
+        first.account_id = account.into();
+        first.avatar_url = format!("/v1/avatars/default/{account}");
+    }
+    let second = session::create(&state.sessions, "visitor".into(), "Visitor".into()).await;
+    {
+        let mut sessions = state.sessions.write().await;
+        let member = sessions.get_mut(&second.session_id).unwrap();
+        member.account_id = account.into();
+        member.avatar_url = format!("/v1/avatars/default/{account}");
+    }
+    let (mut stream, mut peer) = tokio::io::duplex(65536);
+    join(
+        &mut stream,
+        &mut 0,
+        &second.session_id,
+        "general",
+        &state,
+        "127.0.0.1:1".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let (_, payload) = io::read_packet(&mut peer).await.unwrap();
+    let snapshot = ChannelStatePayload::decode(payload.as_slice()).unwrap();
+    assert_eq!(snapshot.members.len(), 1);
+    assert_eq!(snapshot.members[0].account_id, account);
+    assert_eq!(
+        snapshot.members[0].avatar_url,
+        format!("/v1/avatars/default/{account}")
+    );
+    assert_eq!(snapshot.members[0].user_id, "visitor");
 }

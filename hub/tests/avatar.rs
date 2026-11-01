@@ -276,7 +276,10 @@ async fn assert_error(response: Response<Body>, status: StatusCode, code: &str) 
 async fn upload_reencodes_to_a_square_png_and_serves_it_with_safe_headers() {
     let fx = fixture().await;
     let alice = fx.email_user("alice@example.com").await;
-    assert_eq!(fx.session_avatar(&alice).await, serde_json::Value::Null);
+    assert_eq!(
+        fx.session_avatar(&alice).await,
+        vnox_hub::avatar::default_url(&alice.user.user_id)
+    );
 
     let response = fx.upload(&alice, "image/png", png(600, 300)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -325,7 +328,9 @@ async fn jpeg_and_webp_are_accepted_and_exif_and_png_text_chunks_are_removed() {
         .as_str()
         .unwrap()
         .to_owned();
-    let body = bytes(fx.get(&url).await).await;
+    let body = to_bytes(fx.get(&url).await.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert!(!contains(&body, b"SECRET"));
     assert!(!contains(&body, b"Exif"));
     assert_eq!(chunk_names(&body), ["IHDR", "IDAT", "IEND"]);
@@ -339,7 +344,9 @@ async fn jpeg_and_webp_are_accepted_and_exif_and_png_text_chunks_are_removed() {
         .as_str()
         .unwrap()
         .to_owned();
-    let body = bytes(fx.get(&url).await).await;
+    let body = to_bytes(fx.get(&url).await.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert!(!contains(&body, b"SECRET"));
     assert_eq!(chunk_names(&body), ["IHDR", "IDAT", "IEND"]);
 
@@ -453,7 +460,10 @@ async fn another_account_cannot_change_or_remove_my_avatar() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
     assert_eq!(fx.session_avatar(&alice).await, alice_url);
-    assert_eq!(fx.session_avatar(&bob).await, serde_json::Value::Null);
+    assert_eq!(
+        fx.session_avatar(&bob).await,
+        vnox_hub::avatar::default_url(&bob.user.user_id)
+    );
 
     // Bob acting as himself only affects Bob.
     assert_eq!(
@@ -622,32 +632,42 @@ async fn a_new_upload_replaces_the_old_one() {
 }
 
 #[tokio::test]
-async fn delete_returns_the_provider_avatar_or_the_default() {
+async fn delete_restores_vnox_default_and_legacy_provider_images_are_never_exposed() {
     let fx = fixture().await;
     let github = fx.github_user().await;
-    assert_eq!(fx.session_avatar(&github).await, GITHUB_AVATAR);
+    let default = vnox_hub::avatar::default_url(&github.user.user_id);
+    assert_eq!(fx.session_avatar(&github).await, default);
 
     let url = json(fx.upload(&github, "image/png", png(64, 64)).await).await["avatar_url"]
         .as_str()
         .unwrap()
         .to_owned();
-    assert_ne!(fx.session_avatar(&github).await, GITHUB_AVATAR);
+    assert_eq!(fx.session_avatar(&github).await, url);
 
     let response = fx.remove(&github).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(json(response).await["avatar_url"], GITHUB_AVATAR);
-    assert_eq!(fx.session_avatar(&github).await, GITHUB_AVATAR);
+    assert_eq!(json(response).await["avatar_url"], default);
+    assert_eq!(fx.session_avatar(&github).await, default);
     assert_eq!(fx.get(&url).await.status(), StatusCode::NOT_FOUND);
     assert_eq!(fx.avatar_rows().await, 0);
 
-    // Removing again is harmless, and an email account falls back to the default (null).
+    // Removing again is harmless; email accounts also get a stable VNOX default.
     assert_eq!(fx.remove(&github).await.status(), StatusCode::OK);
     let alice = fx.email_user("alice@example.com").await;
     fx.upload(&alice, "image/png", png(64, 64)).await;
     let response = fx.remove(&alice).await;
-    assert_eq!(json(response).await["avatar_url"], serde_json::Value::Null);
-    assert_eq!(fx.session_avatar(&alice).await, serde_json::Value::Null);
+    let alice_default = vnox_hub::avatar::default_url(&alice.user.user_id);
+    assert_eq!(json(response).await["avatar_url"], alice_default);
+    assert_eq!(fx.session_avatar(&alice).await, alice_default);
+    // Simulate an old row that still carries a GitHub provider URL.
+    sqlx::query("UPDATE accounts SET avatar_url=? WHERE user_id=?")
+        .bind(GITHUB_AVATAR)
+        .bind(&github.user.user_id)
+        .execute(&fx.state.database)
+        .await
+        .unwrap();
+    assert_eq!(fx.session_avatar(&github).await, default);
 }
 
 #[tokio::test]
@@ -738,5 +758,39 @@ async fn deleting_an_account_removes_its_avatar() {
         .execute(&fx.state.database)
         .await
         .unwrap();
+    assert_eq!(fx.avatar_rows().await, 0);
+}
+
+#[tokio::test]
+async fn generated_defaults_are_stable_pngs_without_account_enumeration() {
+    let fx = fixture().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let url = vnox_hub::avatar::default_url(&id);
+    let response = fx.get(&url).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(
+        response.headers()["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    let first = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(image::load_from_memory(&first).unwrap().width(), 256);
+    assert_eq!(
+        first,
+        to_bytes(fx.get(&url).await.into_body(), usize::MAX)
+            .await
+            .unwrap()
+    );
+    let other = vnox_hub::avatar::default_url(&uuid::Uuid::new_v4().to_string());
+    assert_ne!(
+        first,
+        to_bytes(fx.get(&other).await.into_body(), usize::MAX)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        fx.get("/v1/avatars/default/not-a-uuid").await.status(),
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(fx.avatar_rows().await, 0);
 }

@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod chat;
 pub mod message_edit;
 pub mod presence;

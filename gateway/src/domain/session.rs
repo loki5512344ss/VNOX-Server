@@ -9,6 +9,10 @@ pub struct Session {
     pub token: String,
     pub user_id: String,
     pub nickname: String,
+    pub account_id: String,
+    pub avatar_url: String,
+    pub profile_issued_at: i64,
+    pub client_features: crate::proto::ClientFeatures,
     /// Viewed text channel; independent of the active voice room.
     pub channel_id: Option<String>,
     pub voice_channel_id: Option<String>,
@@ -24,8 +28,12 @@ pub async fn create(store: &SessionStore, user_id: String, nickname: String) -> 
     let s = Session {
         session_id: Uuid::new_v4().to_string(),
         token: Uuid::new_v4().to_string(),
-        user_id,
+        user_id: user_id.clone(),
         nickname,
+        account_id: user_id.clone(),
+        avatar_url: String::new(),
+        profile_issued_at: 0,
+        client_features: Default::default(),
         channel_id: None,
         voice_channel_id: None,
     };
