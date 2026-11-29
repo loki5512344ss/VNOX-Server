@@ -197,3 +197,4 @@ dev/              # Local development config
 
 Server code: **GPL-3.0** — see [LICENSE](LICENSE)  
 LNEx protocol specification: **CC0** (public domain)
+
