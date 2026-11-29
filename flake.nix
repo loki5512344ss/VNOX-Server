@@ -4,16 +4,30 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    # Own Rust toolchain, so the builder's nixpkgs rustc cannot be too old for the dependency tree.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, rust-overlay }:
     flake-utils.lib.eachDefaultSystem (system:
       let
-        pkgs = nixpkgs.legacyPackages.${system};
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
         lib = pkgs.lib;
         version = (lib.importTOML ./Cargo.toml).workspace.package.version;
 
-        vnox-server = pkgs.rustPlatform.buildRustPackage {
+        rustToolchain = pkgs.rust-bin.stable.latest.minimal;
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
+
+        vnox-server = rustPlatform.buildRustPackage {
           pname = "vnox-server";
           inherit version;
 
@@ -52,7 +66,11 @@
 
         devShells.default = pkgs.mkShell {
           inputsFrom = [ vnox-server ];
-          packages = [ pkgs.cargo pkgs.rustc pkgs.rustfmt pkgs.clippy ];
+          packages = [
+            (pkgs.rust-bin.stable.latest.default.override {
+              extensions = [ "rust-src" "clippy" "rustfmt" ];
+            })
+          ];
         };
 
         checks.build = vnox-server;
