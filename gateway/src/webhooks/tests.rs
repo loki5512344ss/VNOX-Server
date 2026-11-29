@@ -281,6 +281,7 @@ async fn http_delivery_route_enforces_auth_and_streamed_body_limit() {
             .await
             .unwrap()
     });
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let target = format!("http://{address}/v1/webhooks/{}", hook.id);
     let response = client

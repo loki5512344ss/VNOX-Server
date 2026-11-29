@@ -54,6 +54,8 @@ async fn attempt(state: &State, hook: &Hook, job: &Delivery) -> anyhow::Result<(
     let host = url
         .host_str()
         .ok_or_else(|| anyhow::anyhow!("missing host"))?;
+    // reqwest uses `rustls-no-provider`: a process-wide ring provider must exist first.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .https_only(true)
         .no_proxy()

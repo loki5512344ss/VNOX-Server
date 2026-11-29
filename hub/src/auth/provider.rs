@@ -56,14 +56,18 @@ impl GitHubProvider {
                     "https://github.com/login/oauth/access_token".into(),
                 )?)
                 .set_redirect_uri(RedirectUrl::new(callback.to_string())?),
-            http: reqwest::Client::builder()
-                .https_only(true)
-                .redirect(reqwest::redirect::Policy::none())
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(5))
-                .timeout(Duration::from_secs(15))
-                .user_agent("Vnox-Central/0.1")
-                .build()?,
+            http: {
+                // reqwest uses `rustls-no-provider`: a process-wide ring provider must exist first.
+                let _ = rustls::crypto::ring::default_provider().install_default();
+                reqwest::Client::builder()
+                    .https_only(true)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(15))
+                    .user_agent("Vnox-Central/0.1")
+                    .build()?
+            },
         })
     }
 }

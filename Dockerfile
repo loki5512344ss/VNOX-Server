@@ -3,7 +3,7 @@ FROM rust:1.99-slim-bookworm AS builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        pkg-config cmake protobuf-compiler && \
+        pkg-config protobuf-compiler && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
