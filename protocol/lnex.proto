@@ -38,6 +38,7 @@ message Session {
   bool node_settings = 6;
   bool channel_structure = 7;
   bool forums = 8;
+  bool lnex_phase1 = 9;
 }
 
 // ─── KEEPALIVE ──────────────────────────────────────────────────────────────
@@ -499,7 +500,7 @@ message ProfileUpdated {
 }
 
 // Optional post-SESSION feature report; no AUTH transcript extension.
-message ClientFeatures { bool node_settings = 1; bool channel_structure = 2; bool forums = 3; }
+message ClientFeatures { bool node_settings = 1; bool channel_structure = 2; bool forums = 3; bool lnex_phase1 = 4; }
 message NodeSettingsRequest { string request_id = 1; bool update = 2; string display_name = 3; string description = 4; }
 message NodeSettingsResult { string request_id = 1; string display_name = 2; string description = 3; uint32 error_code = 4; string error = 5; }
 enum ForumOperation {
@@ -524,3 +525,70 @@ message ForumTopic { string topic_id = 1; string channel_id = 2; string title = 
 message ForumPost { ChatMessage message = 1; MemberInfo author = 2; string topic_id = 3; uint64 ordinal = 4; }
 message ForumResult { string request_id = 1; ForumOperation operation = 2; string channel_id = 3; string topic_id = 4; repeated ForumTopic topics = 5; repeated ForumPost posts = 6; bool has_more = 7; uint32 error_code = 8; string error = 9; }
 message ForumChanged { string channel_id = 1; ForumTopic topic = 2; ForumPost post = 3; }
+
+enum Phase1ErrorCode {
+  PHASE1_ERROR_CODE_UNSPECIFIED = 0;
+  PHASE1_ERROR_CODE_INVALID_REQUEST = 1;
+  PHASE1_ERROR_CODE_CAPABILITY_REQUIRED = 2;
+  PHASE1_ERROR_CODE_UNAUTHORIZED = 3;
+  PHASE1_ERROR_CODE_DEVICE_REQUIRED = 4;
+  PHASE1_ERROR_CODE_FORBIDDEN = 5;
+  PHASE1_ERROR_CODE_NOT_FOUND = 6;
+  PHASE1_ERROR_CODE_CONFLICT = 7;
+  PHASE1_ERROR_CODE_PREKEY_EXHAUSTED = 8;
+  PHASE1_ERROR_CODE_QUOTA_EXCEEDED = 9;
+  PHASE1_ERROR_CODE_RATE_LIMITED = 10;
+  PHASE1_ERROR_CODE_INTERNAL = 11;
+}
+message Phase1Error { Phase1ErrorCode code = 1; string message = 2; }
+message DeviceBundle { bytes identity_ed25519 = 1; bytes identity_curve25519 = 2; }
+message PublicDevice { string account_id = 1; string device_id = 2; DeviceBundle bundle = 3; }
+message PublicPrekey { string key_id = 1; bytes key = 2; }
+message DeviceRegister { DeviceBundle bundle = 1; }
+message DeviceList { string account_id = 1; }
+message DevicePublishPrekeys { repeated PublicPrekey prekeys = 1; }
+message DeviceClaimPrekey { string account_id = 1; string device_id = 2; }
+message DevicePrekeyCount {}
+message DeviceRequest {
+  string request_id = 1;
+  oneof body { DeviceRegister register = 2; DeviceList list = 3;
+    DevicePublishPrekeys publish_prekeys = 4; DeviceClaimPrekey claim_prekey = 5;
+    DevicePrekeyCount prekey_count = 6; }
+}
+message DeviceRegisterReply { PublicDevice device = 1; }
+message DeviceListReply { repeated PublicDevice devices = 1; }
+message DevicePublishPrekeysReply { uint32 available = 1; }
+message DeviceClaimPrekeyReply { PublicDevice device = 1; PublicPrekey prekey = 2; }
+message DevicePrekeyCountReply { uint32 available = 1; }
+message DeviceReply {
+  oneof body { DeviceRegisterReply register = 1; DeviceListReply list = 2;
+    DevicePublishPrekeysReply publish_prekeys = 3; DeviceClaimPrekeyReply claim_prekey = 4;
+    DevicePrekeyCountReply prekey_count = 5; }
+}
+message DeviceResult { string request_id = 1; oneof outcome { DeviceReply result = 2; Phase1Error error = 3; } }
+message ToDeviceSend {
+  string recipient_account_id = 1; string recipient_device_id = 2;
+  string algorithm = 3; uint32 message_type = 4; bytes ciphertext = 5;
+}
+message ToDevicePull { uint32 limit = 1; }
+message ToDeviceAck { repeated string delivery_ids = 1; }
+message ToDeviceRequest { string request_id = 1; oneof body { ToDeviceSend send = 2; ToDevicePull pull = 3; ToDeviceAck ack = 4; } }
+message ToDeviceEnvelope {
+  string delivery_id = 1; string ordinal = 2; string sender_account_id = 3;
+  string sender_device_id = 4; bytes sender_key = 5; string algorithm = 6;
+  uint32 message_type = 7; bytes ciphertext = 8;
+}
+message ToDeviceSendReply { string delivery_id = 1; string ordinal = 2; }
+message ToDevicePullReply { repeated ToDeviceEnvelope messages = 1; bool has_more = 2; }
+message ToDeviceAckReply { uint32 removed = 1; }
+message ToDeviceReply { oneof body { ToDeviceSendReply send = 1; ToDevicePullReply pull = 2; ToDeviceAckReply ack = 3; } }
+message ToDeviceResult { string request_id = 1; oneof outcome { ToDeviceReply result = 2; Phase1Error error = 3; } }
+message OpaqueBlobPut { string key = 1; bytes ciphertext = 2; }
+message OpaqueBlobGet { string key = 1; }
+message OpaqueBlobDelete { string key = 1; }
+message OpaqueBlobRequest { string request_id = 1; oneof body { OpaqueBlobPut put = 2; OpaqueBlobGet get = 3; OpaqueBlobDelete delete = 4; } }
+message OpaqueBlobPutReply { string key = 1; }
+message OpaqueBlobGetReply { string key = 1; bytes ciphertext = 2; }
+message OpaqueBlobDeleteReply { string key = 1; bool removed = 2; }
+message OpaqueBlobReply { oneof body { OpaqueBlobPutReply put = 1; OpaqueBlobGetReply get = 2; OpaqueBlobDeleteReply delete = 3; } }
+message OpaqueBlobResult { string request_id = 1; oneof outcome { OpaqueBlobReply result = 2; Phase1Error error = 3; } }

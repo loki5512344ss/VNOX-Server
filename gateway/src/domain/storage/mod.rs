@@ -5,6 +5,7 @@ pub mod e2ee_dms;
 pub mod guilds;
 pub mod messages;
 pub mod node_features;
+pub mod phase1;
 pub mod presence;
 pub mod social;
 pub mod webhooks;
@@ -35,6 +36,7 @@ impl Storage {
         s.migrate_webhooks().await?;
         s.migrate_attachments().await?;
         s.migrate_node_features().await?;
+        s.migrate_phase1().await?;
         info!("storage (sqlite): {path}");
         Ok(s)
     }
@@ -48,6 +50,7 @@ impl Storage {
         s.migrate_webhooks().await?;
         s.migrate_attachments().await?;
         s.migrate_node_features().await?;
+        s.migrate_phase1().await?;
         info!("storage (postgres): connected");
         Ok(s)
     }

@@ -76,8 +76,39 @@ Full state machine: see individual spec files.
 
 ---
 
+## Protobuf linting
+
+Use the Buf v2 policy in `protocol/buf.yaml`:
+
+```sh
+# From VNOX-Server/protocol:
+buf lint --error-format=text
+# From VNOX-Server (select the schema directory as the input):
+buf lint protocol --error-format=text
+# Optional file filters, relative to the current working directory:
+buf lint protocol --path protocol/lnex.proto --path protocol/voice.proto
+```
+
+`buf lint --path protocol` alone from the repository root does **not** discover
+the nested configuration: `--path` filters files but does not select the input
+root. Likewise, `--config protocol/buf.yaml` alone does not change that root.
+Buf LSP discovers the schema-local configuration for opened `.proto` files;
+its diagnostics are separate from rust-analyzer's Rust diagnostics.
+
+The established flat `lnex.proto` (`lnex`) and `voice.proto` (`lnex.voice`)
+packages are retained for compatibility. Only those exact files are exempt from
+`DIRECTORY_SAME_PACKAGE`, `PACKAGE_DIRECTORY_MATCH` and `PACKAGE_VERSION_SUFFIX`.
+All other `STANDARD` rules, including `ENUM_VALUE_PREFIX`, remain enabled, and
+new files receive no package/layout exemption. The unreleased Phase 1 error enum
+uses `PHASE1_ERROR_CODE_*`: numeric values 0–11 and protobuf field tags are
+unchanged; generated enum/string names change only for these new values.
+
+---
+
 ## Sections
 
+- [lnex-phase1.md](lnex-phase1.md) — additive v4 device public keys, durable to-device delivery and opaque data contract
+- [lnex-phase1-verification.md](lnex-phase1-verification.md) — final-tree checks, executed coverage and explicit PostgreSQL/cancellation limits
 - [packets.md](packets.md) — packet format, base and voice packets, Protobuf schema
 - [voice-pipeline.md](voice-pipeline.md) — Opus codec, UDP relay, jitter buffer
 - [federation/README.md](federation/README.md) — node discovery, cross-node routing

@@ -4,6 +4,10 @@ use ed25519_dalek::{Signer, SigningKey};
 use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
+mod legacy_wire {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/phase1_legacy_wire.rs"));
+}
+
 async fn state() -> State {
     let storage = crate::domain::storage::Storage::connect_sqlite(":memory:")
         .await
@@ -40,7 +44,7 @@ async fn client_auth(
     assert_eq!(hdr.packet_id, PacketId::Hello as u16);
     let hello = HelloPayload::decode(payload.as_slice()).unwrap();
     let key = SigningKey::generate(&mut rand::rng());
-    let mut auth = AuthPayload {
+    let mut auth = legacy_wire::LegacyAuth {
         client_pubkey: key.verifying_key().to_bytes().to_vec(),
         nickname: "tester".into(),
         lnex_version: version.into(),
@@ -55,6 +59,7 @@ async fn client_auth(
     };
     let transcript = client_auth_transcript(client_binding, &payload, &auth.encode_to_vec());
     auth.signature = key.sign(&transcript).to_bytes().to_vec();
+    assert_eq!(AuthPayload::decode(auth.encode_to_vec().as_slice()).unwrap().encode_to_vec(), auth.encode_to_vec());
     let mut seq = 0;
     io::send_packet(peer, PacketId::Auth, &mut seq, &to_payload(&auth))
         .await
@@ -135,6 +140,14 @@ async fn node_admin_session_capability_uses_verified_central_account_on_each_dev
                     .unwrap()
                     .live_profiles
             );
+            assert!(SessionPayload::decode(payload.as_slice()).unwrap().lnex_phase1);
+            let old = legacy_wire::LegacySession::decode(payload.as_slice()).unwrap();
+            let new = SessionPayload::decode(payload.as_slice()).unwrap();
+            assert_eq!(old.session_id, new.session_id);
+            assert_eq!(old.token, new.token);
+            assert_eq!(old.expires_at, new.expires_at);
+            assert!(old.live_profiles && old.node_settings && old.channel_structure && old.forums);
+            assert!(!SessionPayload::decode(old.encode_to_vec().as_slice()).unwrap().lnex_phase1);
             let admitted = task.await.unwrap();
             assert_eq!(admitted.account_id, "c3ebd30f-6bb4-4c31-9016-bec57e986c93");
             devices.push(admitted.user_id);

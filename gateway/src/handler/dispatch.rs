@@ -21,6 +21,18 @@ pub async fn dispatch<S: AsyncRead + AsyncWrite + Unpin>(
     addr: std::net::SocketAddr,
 ) -> Result<()> {
     match pid {
+        PacketId::DeviceRequest | PacketId::ToDeviceRequest | PacketId::OpaqueBlobRequest => {
+            super::phase1::handle(ctx, session_id, pid, payload).await?;
+        }
+        PacketId::DeviceResult | PacketId::ToDeviceResult | PacketId::OpaqueBlobResult => {
+            io::send_error(
+                ctx.stream,
+                ctx.seq,
+                crate::proto::ErrorCode::InvalidPacket,
+                "result packets are not commands",
+            )
+            .await?;
+        }
         PacketId::ClientFeatures => {
             super::node_settings::features(session_id, payload, ctx.state).await?
         }

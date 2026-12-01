@@ -3,7 +3,8 @@ use super::{RateLimiter};
 
 #[test]
 fn allows_within_burst() {
-    let r = RateLimiter::new(10.0, 3);
+    // Keep limiting enabled without refilling a token during scheduler stalls.
+    let r = RateLimiter::new(f32::MIN_POSITIVE, 3);
     assert!(r.try_consume("s1"));
     assert!(r.try_consume("s1"));
     assert!(r.try_consume("s1"));
@@ -12,7 +13,8 @@ fn allows_within_burst() {
 
 #[test]
 fn independent_buckets_per_session() {
-    let r = RateLimiter::new(10.0, 1);
+    // Keep limiting enabled without refilling a token during scheduler stalls.
+    let r = RateLimiter::new(f32::MIN_POSITIVE, 1);
     assert!(r.try_consume("s1"));
     assert!(!r.try_consume("s1"));
     assert!(r.try_consume("s2"));

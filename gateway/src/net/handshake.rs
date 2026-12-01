@@ -198,6 +198,7 @@ pub async fn run(
         node_settings: true,
         channel_structure: true,
         forums: true,
+        lnex_phase1: true,
         node_admin: state.config.gateway.is_node_admin(&sess.account_id),
         session_id: sess.session_id.clone(),
         token: sess.token.clone(),

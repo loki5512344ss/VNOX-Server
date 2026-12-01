@@ -8,6 +8,7 @@ pub mod forum;
 pub mod friends;
 pub mod guild;
 pub mod node_settings;
+pub mod phase1;
 pub mod profile;
 pub mod run;
 

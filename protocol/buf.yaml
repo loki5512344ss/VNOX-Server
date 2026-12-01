@@ -1,0 +1,17 @@
+# Keep the established flat schemas and their published package names stable.
+# Only these legacy files are exempt from package/version/layout conventions;
+# all other STANDARD rules, including ENUM_VALUE_PREFIX, remain enforced.
+version: v2
+lint:
+  use:
+    - STANDARD
+  ignore_only:
+    DIRECTORY_SAME_PACKAGE:
+      - lnex.proto
+      - voice.proto
+    PACKAGE_DIRECTORY_MATCH:
+      - lnex.proto
+      - voice.proto
+    PACKAGE_VERSION_SUFFIX:
+      - lnex.proto
+      - voice.proto

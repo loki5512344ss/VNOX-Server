@@ -1,0 +1,115 @@
+use super::*;
+use vnox_gateway::domain::session;
+
+#[tokio::test]
+async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
+    let (storage, path) = db::database().await;
+    let mut s = state(storage).await;
+    let (tx, mut voice_bridge) = tokio::sync::broadcast::channel(16);
+    s.voice_member_tx = Some(tx);
+    let actor = db::actor(&db::account(), 150);
+    let sid = admit(&s, &actor).await;
+    let mut w = Wire::new();
+    assert!(
+        !session::get(&s.sessions, &sid)
+            .await
+            .unwrap()
+            .client_features
+            .lnex_phase1
+    );
+    d_err(w.device(&s, &sid, &registration(), true).await, 2);
+    q_err(w.queue(&s, &sid, &pull(), true).await, 2);
+    b_err(w.blob(&s, &sid, &get("private"), true).await, 2);
+    w.ping(&s, &sid).await;
+    // Old feature report has tags 1..3 and no tag 4, not a Phase 1 opt-in.
+    w.dispatch_only(&s, &sid, PacketId::ClientFeatures, &[8, 1, 16, 1, 24, 1])
+        .await;
+    let features = session::get(&s.sessions, &sid)
+        .await
+        .unwrap()
+        .client_features;
+    assert!(features.node_settings && features.channel_structure && features.forums);
+    assert!(!features.lnex_phase1);
+    w.dispatch_only(
+        &s,
+        &sid,
+        PacketId::JoinChannel,
+        &JoinChannelPayload {
+            channel_id: "general".into(),
+        }
+        .encode_to_vec(),
+    )
+    .await;
+    let (id, bytes) = w.receive().await;
+    assert_eq!(id, PacketId::ChannelState);
+    assert_eq!(
+        ChannelStatePayload::decode(bytes.as_slice())
+            .unwrap()
+            .channel_id,
+        "general"
+    );
+    let mut broadcasts = s.broadcast.subscribe();
+    let chat = ChatMessagePayload {
+        message_id: db::account(),
+        channel_id: "general".into(),
+        content: "legacy chat".into(),
+        sender_id: "spoof".into(),
+        ..Default::default()
+    };
+    w.dispatch_only(&s, &sid, PacketId::ChatMessage, &chat.encode_to_vec())
+        .await;
+    let event = broadcasts.recv().await.unwrap();
+    let head = PacketHeader::from_bytes(event.data[..12].try_into().unwrap());
+    assert_eq!(head.packet_id, PacketId::ChatMessage as u16);
+    let message = ChatMessagePayload::decode(&event.data[12..]).unwrap();
+    assert_eq!(message.sender_id, actor.device_id);
+    assert_eq!(message.content, "legacy chat");
+    assert_eq!(s.storage.get_history("general", 50).await.unwrap().len(), 1);
+    w.dispatch_only(
+        &s,
+        &sid,
+        PacketId::JoinChannel,
+        &JoinChannelPayload {
+            channel_id: "voice".into(),
+        }
+        .encode_to_vec(),
+    )
+    .await;
+    let (id, bytes) = w.receive().await;
+    assert_eq!(id, PacketId::ChannelState);
+    assert_eq!(
+        ChannelStatePayload::decode(bytes.as_slice()).unwrap().kind,
+        "voice"
+    );
+    let (id, bytes) = w.receive().await;
+    assert_eq!(id, PacketId::VoiceSession);
+    let credentials = VoiceSession::decode(bytes.as_slice()).unwrap();
+    assert_eq!(credentials.channel_id, "voice");
+    assert_eq!(credentials.route_id.len(), 16);
+    assert_eq!(credentials.c2s_key.len(), 32);
+    assert_eq!(credentials.s2c_key.len(), 32);
+    let bridge: serde_json::Value =
+        serde_json::from_str(&voice_bridge.recv().await.unwrap()).unwrap();
+    assert_eq!(bridge["session_id"], sid);
+    assert_eq!(bridge["channel_id"], "voice");
+    let current = session::get(&s.sessions, &sid).await.unwrap();
+    assert_eq!(current.channel_id.as_deref(), Some("general"));
+    assert_eq!(current.voice_channel_id.as_deref(), Some("voice"));
+    // Legacy chat remains usable while voice membership is active.
+    let chat = ChatMessagePayload {
+        message_id: db::account(),
+        content: "during voice".into(),
+        ..chat
+    };
+    w.dispatch_only(&s, &sid, PacketId::ChatMessage, &chat.encode_to_vec())
+        .await;
+    assert_eq!(s.storage.get_history("general", 50).await.unwrap().len(), 2);
+    d_err(w.device(&s, &sid, &registration(), true).await, 2);
+    assert_eq!(
+        db::scalar(&s.storage, "SELECT COUNT(*) FROM lnex_devices").await,
+        0
+    );
+    w.ping(&s, &sid).await;
+    close_state(s).await;
+    tokio::fs::remove_file(path).await.unwrap();
+}
