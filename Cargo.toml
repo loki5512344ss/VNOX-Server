@@ -40,6 +40,7 @@ prost-build = "0.14"
 # Clippy lints for all members. Warn-level for now (see .github/workflows/ci.yml,
 # where they are allowed until the existing violations are fixed); then flip to deny.
 [workspace.lints.clippy]
+wildcard_imports = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"

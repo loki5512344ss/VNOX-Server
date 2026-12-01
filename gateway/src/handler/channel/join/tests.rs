@@ -1,4 +1,3 @@
-use super::*;
 use std::sync::{Arc, atomic::AtomicUsize};
 
 async fn fixture() -> (State, String) {
@@ -734,7 +733,8 @@ async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
     )
     .await
     .unwrap();
-    let (_, payload) = io::read_packet(&mut peer).await.unwrap();
+    let (header, payload) = io::read_packet(&mut peer).await.unwrap();
+    assert_eq!(header.packet_id, PacketId::ChannelState as u16);
     let snapshot = ChannelStatePayload::decode(payload.as_slice()).unwrap();
     assert_eq!(snapshot.members.len(), 1);
     assert_eq!(snapshot.members[0].account_id, account);
@@ -744,3 +744,68 @@ async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
     );
     assert_eq!(snapshot.members[0].user_id, "visitor");
 }
+
+#[tokio::test]
+async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avatars() {
+    use prost::Message;
+
+    let (state, owner_sid) = fixture().await;
+    {
+        let mut sessions = state.sessions.write().await;
+        let owner = sessions.get_mut(&owner_sid).unwrap();
+        owner.account_id = "owner-account".into();
+        owner.avatar_url = "/v1/avatars/owner-hash".into();
+        owner.nickname = "Owner Name".into();
+    }
+
+    let friend = session::create(
+        &state.sessions,
+        "friend-device".into(),
+        "Friend Name".into(),
+    )
+    .await;
+    {
+        let mut sessions = state.sessions.write().await;
+        let friend = sessions.get_mut(&friend.session_id).unwrap();
+        friend.account_id = "friend-account".into();
+        friend.avatar_url = "/v1/avatars/friend-hash".into();
+    }
+
+    let mut events = state.broadcast.subscribe();
+    let (mut stream, mut peer) = tokio::io::duplex(65536);
+    join(
+        &mut stream,
+        &mut 0,
+        &friend.session_id,
+        "general",
+        &state,
+        "127.0.0.1:1".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let (header, payload) = io::read_packet(&mut peer).await.unwrap();
+    assert_eq!(header.packet_id, PacketId::ChannelState as u16);
+    let snapshot = ChannelStatePayload::decode(payload.as_slice()).unwrap();
+    let owner = snapshot
+        .members
+        .iter()
+        .find(|member| member.account_id == "owner-account")
+        .unwrap();
+    assert_eq!(owner.user_id, "visitor");
+    assert_eq!(owner.nickname, "Owner Name");
+    assert_eq!(owner.avatar_url, "/v1/avatars/owner-hash");
+
+    let event = events.try_recv().unwrap();
+    let header = crate::proto::PacketHeader::from_bytes(event.data[..12].try_into().unwrap());
+    assert_eq!(header.packet_id, PacketId::UserJoin as u16);
+    let friend_join = UserJoinPayload::decode(&event.data[12..]).unwrap();
+    assert_eq!(friend_join.account_id, "friend-account");
+    assert_eq!(friend_join.user_id, "friend-device");
+    assert_eq!(friend_join.nickname, "Friend Name");
+    assert_eq!(friend_join.avatar_url, "/v1/avatars/friend-hash");
+}
+use super::{
+    BroadcastMsg, ChannelStatePayload, ChatHistoryPayload, PacketId, State, UserJoinPayload,
+    broadcast_leave, channels, encode_packet, io, join, session, set_channel, to_payload,
+};

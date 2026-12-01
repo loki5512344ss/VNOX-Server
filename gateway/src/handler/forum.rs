@@ -165,13 +165,13 @@ pub async fn handle(
         return send(stream, seq, result).await;
     }
     let outcome:Result<std::result::Result<Option<ForumChanged>,Rejection>>=async {
-        match operation.expect("checked operation") {
-            ForumOperation::List=>{
+        match operation {
+            Some(ForumOperation::List)=>{
                 let limit=if request.limit==0 {20} else {request.limit.min(50)};
                 result.topics=state.storage.forum_list(&request.channel_id,request.offset,limit+1).await?;
                 result.has_more=result.topics.len()>limit as usize;result.topics.truncate(limit as usize);Ok(Ok(None))
             }
-            ForumOperation::Open=>{
+            Some(ForumOperation::Open)=>{
                 if !uuid(&request.topic_id) {return Ok(Err(invalid("valid topic_id is required")));}
                 let Some(topic)=state.storage.forum_topic(&request.channel_id,&request.topic_id).await? else {return Ok(Err((proto::ErrorCode::ChannelNotFound,"topic not found in this forum")))};
                 let limit=if request.limit==0 {50} else {request.limit.min(100)};
@@ -180,20 +180,22 @@ pub async fn handle(
                 for post in &posts {if count>=limit as usize || bytes+post.encoded_len()>2*1024*1024 {break;}bytes+=post.encoded_len();count+=1;}
                 result.has_more=posts.len()>count;result.posts=posts.into_iter().take(count).collect();result.topics.push(topic);Ok(Ok(None))
             }
-            ForumOperation::Create=>{
+            Some(ForumOperation::Create)=>{
                 let title=request.title.trim();let content=request.content.trim();
                 if !uuid(&request.topic_id) || !uuid(&request.message_id) || title.is_empty() || !text(title,160,false) || content.is_empty() || content.len()>64*1024 || !text(content,16000,true) {return Ok(Err(invalid("topic/message UUIDs, title (1–160) and body (1–16000 characters, 64 KiB maximum) are required")));}
                 let (topic,post)=state.storage.forum_create(&request.topic_id,&request.message_id,&request.channel_id,title,content,&author(&session)).await?;
                 result.topics.push(topic.clone());result.posts.push(post.clone());Ok(Ok(Some(ForumChanged {channel_id:request.channel_id.clone(),topic:Some(topic),post:Some(post)})))
             }
-            ForumOperation::Reply=>{
+            Some(ForumOperation::Reply)=>{
                 let content=request.content.trim();
                 if !uuid(&request.topic_id) || !uuid(&request.message_id) || content.is_empty() || content.len()>64*1024 || !text(content,16000,true) {return Ok(Err(invalid("topic/message UUIDs and body (1–16000 characters, 64 KiB maximum) are required")));}
                 if state.storage.forum_topic(&request.channel_id,&request.topic_id).await?.is_none() {return Ok(Err((proto::ErrorCode::ChannelNotFound,"topic not found in this forum")));}
                 let (topic,post)=state.storage.forum_reply(&request.message_id,&request.channel_id,&request.topic_id,content,&author(&session)).await?;
                 result.topics.push(topic.clone());result.posts.push(post.clone());Ok(Ok(Some(ForumChanged {channel_id:request.channel_id.clone(),topic:Some(topic),post:Some(post)})))
             }
-            ForumOperation::Unspecified=>Ok(Err(invalid("unsupported forum operation"))),
+            Some(ForumOperation::Unspecified) | None => {
+                Ok(Err(invalid("unsupported forum operation")))
+            }
         }
     }.await;
     match outcome {

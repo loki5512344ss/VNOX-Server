@@ -84,7 +84,9 @@ pub(super) async fn start(
     if !matches!(result,Ok(r) if r.rows_affected()==1) {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     }
-    let mut uri = state.auth.origin.join("desktop").expect("fixed path");
+    let Ok(mut uri) = state.auth.origin.join("desktop") else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    };
     uri.query_pairs_mut().append_pair("code", &code);
     Json(json!({"device_secret":device_secret,"user_code":code,"verification_uri":uri,"expires_at":expires_at,"interval":5})).into_response()
 }

@@ -15,10 +15,10 @@ use vnox_hub::{
     identity::Issuer,
     web::{self, HubState},
 };
-struct Fake;
+struct Fake(url::Url);
 impl IdentityProvider for Fake {
     fn authorize(&self, state: CsrfToken, _: PkceCodeChallenge) -> url::Url {
-        let mut u = url::Url::parse("https://github.com/login/oauth/authorize").unwrap();
+        let mut u = self.0.clone();
         u.query_pairs_mut().append_pair("state", state.secret());
         u
     }
@@ -41,21 +41,27 @@ impl IdentityProvider for Fake {
         })
     }
 }
-async fn setup(enabled: bool) -> (tempfile::TempDir, Arc<HubState>) {
-    let dir = tempfile::tempdir().unwrap();
+async fn setup(enabled: bool) -> anyhow::Result<(tempfile::TempDir, Arc<HubState>)> {
+    let dir = tempfile::tempdir()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
     }
-    let issuer = Issuer::load_or_create(dir.path()).unwrap();
-    let pool = database::open(dir.path(), &issuer).await.unwrap();
+    let issuer = Issuer::load_or_create(dir.path())?;
+    let pool = database::open(dir.path(), &issuer).await?;
     let auth = auth::AuthService::with_provider(
         pool.clone(),
-        url::Url::parse("https://central.loki-code.dev").unwrap(),
-        if enabled { Some(Arc::new(Fake)) } else { None },
+        url::Url::parse("https://central.loki-code.dev")?,
+        if enabled {
+            Some(Arc::new(Fake(url::Url::parse(
+                "https://github.com/login/oauth/authorize",
+            )?)))
+        } else {
+            None
+        },
     );
-    (
+    Ok((
         dir,
         Arc::new(HubState {
             database: pool,
@@ -64,11 +70,11 @@ async fn setup(enabled: bool) -> (tempfile::TempDir, Arc<HubState>) {
             smtp_configured: false,
             started: std::time::Instant::now(),
         }),
-    )
+    ))
 }
 #[tokio::test]
-async fn login_browser_binding_replay_session_and_csrf() {
-    let (_dir, state) = setup(true).await;
+async fn login_browser_binding_replay_session_and_csrf() -> anyhow::Result<()> {
+    let (_dir, state) = setup(true).await?;
     let app = web::router(state.clone());
     let response = app
         .clone()
@@ -220,10 +226,11 @@ async fn login_browser_binding_replay_session_and_csrf() {
             .unwrap(),
         0
     );
+    Ok(())
 }
 #[tokio::test]
-async fn expired_attempt_and_identity_stability() {
-    let (_dir, state) = setup(false).await;
+async fn expired_attempt_and_identity_stability() -> anyhow::Result<()> {
+    let (_dir, state) = setup(false).await?;
     store::create_attempt(&state.database, "state", "browser", "verifier")
         .await
         .unwrap();
@@ -267,11 +274,12 @@ async fn expired_attempt_and_identity_stability() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
 }
 
 #[tokio::test]
-async fn blocked_login_ip_cannot_spend_other_visitors_global_budget() {
-    let (_dir, state) = setup(false).await;
+async fn blocked_login_ip_cannot_spend_other_visitors_global_budget() -> anyhow::Result<()> {
+    let (_dir, state) = setup(false).await?;
     for _ in 0..20 {
         assert!(state.auth.allow("192.0.2.1"));
     }
@@ -279,6 +287,7 @@ async fn blocked_login_ip_cannot_spend_other_visitors_global_budget() {
         assert!(!state.auth.allow("192.0.2.1"));
     }
     assert!(state.auth.allow("192.0.2.2"));
+    Ok(())
 }
 
 #[test]
@@ -310,8 +319,9 @@ fn production_provider_uses_fixed_callback_and_s256_without_repository_scopes() 
 }
 
 #[tokio::test]
-async fn persisted_session_is_hashed_and_expiry_is_enforced_without_cleanup() {
-    let (_dir, state) = setup(false).await;
+async fn persisted_session_is_hashed_and_expiry_is_enforced_without_cleanup() -> anyhow::Result<()>
+{
+    let (_dir, state) = setup(false).await?;
     let user = store::upsert_identity(
         &state.database,
         &GitHubProfile {
@@ -348,4 +358,5 @@ async fn persisted_session_is_hashed_and_expiry_is_enforced_without_cleanup() {
             .unwrap()
             .is_none()
     );
+    Ok(())
 }

@@ -13,24 +13,22 @@ use vnox_hub::{
     identity::Issuer,
     web::{self, HubState},
 };
-async fn setup() -> (tempfile::TempDir, Arc<HubState>, Router, String, String) {
-    let dir = tempfile::tempdir().unwrap();
+async fn setup() -> anyhow::Result<(tempfile::TempDir, Arc<HubState>, Router, String, String)> {
+    let dir = tempfile::tempdir()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
     }
-    let issuer = Issuer::load_or_create(dir.path()).unwrap();
-    let pool = database::open(dir.path(), &issuer).await.unwrap();
+    let issuer = Issuer::load_or_create(dir.path())?;
+    let pool = database::open(dir.path(), &issuer).await?;
     let auth = auth::AuthService::with_provider(
         pool.clone(),
-        url::Url::parse("https://central.loki-code.dev").unwrap(),
+        url::Url::parse("https://central.loki-code.dev")?,
         None,
     );
-    let user = store::upsert_email_identity(&pool, "test@example.org")
-        .await
-        .unwrap();
-    let (session, csrf) = store::create_session(&pool, &user.user_id).await.unwrap();
+    let user = store::upsert_email_identity(&pool, "test@example.org").await?;
+    let (session, csrf) = store::create_session(&pool, &user.user_id).await?;
     let state = Arc::new(HubState {
         database: pool,
         auth: Arc::new(auth),
@@ -39,14 +37,14 @@ async fn setup() -> (tempfile::TempDir, Arc<HubState>, Router, String, String) {
         started: std::time::Instant::now(),
     });
     let app = web::router(state.clone());
-    (dir, state, app, session, csrf)
+    Ok((dir, state, app, session, csrf))
 }
 async fn call(
     app: &Router,
     path: &str,
     body: Value,
     session: Option<(&str, &str)>,
-) -> (StatusCode, Value) {
+) -> anyhow::Result<(StatusCode, Value)> {
     let mut b = Request::builder()
         .method("POST")
         .uri(path)
@@ -59,17 +57,16 @@ async fn call(
     }
     let response = app
         .clone()
-        .oneshot(b.body(Body::from(body.to_string())).unwrap())
-        .await
-        .unwrap();
+        .oneshot(b.body(Body::from(body.to_string()))?)
+        .await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
-    (
+    let bytes = to_bytes(response.into_body(), 65536).await?;
+    Ok((
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    ))
 }
-async fn start(app: &Router) -> (String, Value) {
+async fn start(app: &Router) -> anyhow::Result<(String, Value)> {
     let key = ed25519_dalek::SigningKey::generate(&mut rand::rng());
     let public = hex::encode(key.verifying_key().to_bytes());
     let (status, request) = call(
@@ -78,14 +75,14 @@ async fn start(app: &Router) -> (String, Value) {
         json!({"public_key":public}),
         None,
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
-    (public, request)
+    Ok((public, request))
 }
 #[tokio::test]
-async fn browser_approval_proof_binding_single_use_and_revocation() {
-    let (_dir, state, app, session, csrf) = setup().await;
-    let (public, request) = start(&app).await;
+async fn browser_approval_proof_binding_single_use_and_revocation() -> anyhow::Result<()> {
+    let (_dir, state, app, session, csrf) = setup().await?;
+    let (public, request) = start(&app).await?;
     let code = request["user_code"].as_str().unwrap();
     let secret = request["device_secret"].as_str().unwrap();
     assert!(
@@ -101,13 +98,13 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
             json!({"device_secret":secret}),
             None
         )
-        .await
+        .await?
         .0,
         StatusCode::ACCEPTED
     );
     assert_eq!(
         call(&app, "/v1/auth/desktop/approve", json!({"code":code}), None)
-            .await
+            .await?
             .0,
         StatusCode::FORBIDDEN
     );
@@ -118,7 +115,7 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
             json!({"code":code}),
             Some((&session, "wrong"))
         )
-        .await
+        .await?
         .0,
         StatusCode::FORBIDDEN
     );
@@ -129,7 +126,7 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
             json!({"code":code}),
             Some((&session, &csrf))
         )
-        .await
+        .await?
         .0,
         StatusCode::OK
     );
@@ -139,7 +136,7 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
         json!({"device_secret":secret}),
         None,
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
     let claims = hex::decode(approved["account_proof"]["claims"].as_str().unwrap()).unwrap();
     let claim: Value = serde_json::from_slice(&claims).unwrap();
@@ -170,7 +167,7 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
             json!({"device_secret":secret}),
             None
         )
-        .await
+        .await?
         .0,
         StatusCode::GONE
     );
@@ -178,7 +175,7 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
     let body = json!({"refresh_secret":refresh});
     assert_eq!(
         call(&app, "/v1/auth/desktop/refresh", body.clone(), None)
-            .await
+            .await?
             .0,
         StatusCode::OK
     );
@@ -190,20 +187,21 @@ async fn browser_approval_proof_binding_single_use_and_revocation() {
     assert_ne!(stored, refresh);
     assert_eq!(
         call(&app, "/v1/auth/desktop/revoke", body.clone(), None)
-            .await
+            .await?
             .0,
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        call(&app, "/v1/auth/desktop/refresh", body, None).await.0,
+        call(&app, "/v1/auth/desktop/refresh", body, None).await?.0,
         StatusCode::UNAUTHORIZED
     );
+    Ok(())
 }
 #[tokio::test]
-async fn canceled_expired_and_invalid_requests_fail_closed() {
-    let (_dir, state, app, session, csrf) = setup().await;
+async fn canceled_expired_and_invalid_requests_fail_closed() -> anyhow::Result<()> {
+    let (_dir, state, app, session, csrf) = setup().await?;
     for expire in [false, true] {
-        let (_, request) = start(&app).await;
+        let (_, request) = start(&app).await?;
         let secret = request["device_secret"].as_str().unwrap();
         let code = request["user_code"].as_str().unwrap();
         if expire {
@@ -219,7 +217,7 @@ async fn canceled_expired_and_invalid_requests_fail_closed() {
                     json!({"device_secret":secret}),
                     None
                 )
-                .await
+                .await?
                 .0,
                 StatusCode::NO_CONTENT
             );
@@ -231,7 +229,7 @@ async fn canceled_expired_and_invalid_requests_fail_closed() {
                 json!({"code":code}),
                 Some((&session, &csrf))
             )
-            .await
+            .await?
             .0,
             StatusCode::GONE
         );
@@ -242,7 +240,7 @@ async fn canceled_expired_and_invalid_requests_fail_closed() {
                 json!({"device_secret":secret}),
                 None
             )
-            .await
+            .await?
             .0,
             StatusCode::GONE
         );
@@ -254,16 +252,17 @@ async fn canceled_expired_and_invalid_requests_fail_closed() {
             json!({"public_key":"bad"}),
             None
         )
-        .await
+        .await?
         .0,
         StatusCode::BAD_REQUEST
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn cancel_also_revokes_an_enrollment_whose_poll_response_was_lost() {
-    let (_dir, _state, app, session, csrf) = setup().await;
-    let (_, request) = start(&app).await;
+async fn cancel_also_revokes_an_enrollment_whose_poll_response_was_lost() -> anyhow::Result<()> {
+    let (_dir, _state, app, session, csrf) = setup().await?;
+    let (_, request) = start(&app).await?;
     let code = request["user_code"].as_str().unwrap();
     let device = json!({"device_secret":request["device_secret"]});
     assert_eq!(
@@ -273,30 +272,31 @@ async fn cancel_also_revokes_an_enrollment_whose_poll_response_was_lost() {
             json!({"code":code}),
             Some((&session, &csrf))
         )
-        .await
+        .await?
         .0,
         StatusCode::OK
     );
-    let (status, approved) = call(&app, "/v1/auth/desktop/poll", device.clone(), None).await;
+    let (status, approved) = call(&app, "/v1/auth/desktop/poll", device.clone(), None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        call(&app, "/v1/auth/desktop/cancel", device, None).await.0,
+        call(&app, "/v1/auth/desktop/cancel", device, None).await?.0,
         StatusCode::NO_CONTENT
     );
     let refresh = json!({"refresh_secret":approved["refresh_secret"]});
     assert_eq!(
         call(&app, "/v1/auth/desktop/refresh", refresh, None)
-            .await
+            .await?
             .0,
         StatusCode::UNAUTHORIZED
     );
+    Ok(())
 }
 
 async fn enroll(
     app: &Router,
     session: &str,
     csrf: &str,
-) -> (ed25519_dalek::SigningKey, String, Value) {
+) -> anyhow::Result<(ed25519_dalek::SigningKey, String, Value)> {
     let key = ed25519_dalek::SigningKey::generate(&mut rand::rng());
     let (_, request) = call(
         app,
@@ -304,7 +304,7 @@ async fn enroll(
         json!({"public_key":hex::encode(key.verifying_key().to_bytes())}),
         None,
     )
-    .await;
+    .await?;
     assert_eq!(
         call(
             app,
@@ -312,7 +312,7 @@ async fn enroll(
             json!({"code":request["user_code"]}),
             Some((session, csrf))
         )
-        .await
+        .await?
         .0,
         StatusCode::OK
     );
@@ -322,25 +322,26 @@ async fn enroll(
         json!({"device_secret":request["device_secret"]}),
         None,
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
-    (
+    Ok((
         key,
-        approved["refresh_secret"].as_str().unwrap().to_owned(),
+        approved["refresh_secret"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("refresh secret missing from approval response"))?
+            .to_owned(),
         approved["user"].clone(),
-    )
+    ))
 }
-fn test_png() -> Vec<u8> {
+fn test_png() -> anyhow::Result<Vec<u8>> {
     let picture = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         64,
         64,
         image::Rgba([20, 100, 220, 255]),
     ));
     let mut bytes = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .unwrap();
-    bytes.into_inner()
+    picture.write_to(&mut bytes, image::ImageFormat::Png)?;
+    Ok(bytes.into_inner())
 }
 async fn mutate(
     app: &Router,
@@ -350,7 +351,7 @@ async fn mutate(
     secret: &str,
     bytes: Vec<u8>,
     timestamp: i64,
-) -> (StatusCode, Value) {
+) -> anyhow::Result<(StatusCode, Value)> {
     use ed25519_dalek::Signer;
     use sha2::{Digest, Sha256};
     let timestamp = timestamp.to_string();
@@ -383,22 +384,22 @@ async fn mutate(
                 "image/png"
             },
         )
-        .body(Body::from(bytes))
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
+        .body(Body::from(bytes))?;
+    let response = app.clone().oneshot(request).await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
-    (
+    let bytes = to_bytes(response.into_body(), 65536).await?;
+    Ok((
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    ))
 }
 #[tokio::test]
-async fn desktop_avatar_upload_delete_and_website_refresh_share_one_account() {
-    let (_dir, state, app, session, csrf) = setup().await;
-    let (key, secret, user) = enroll(&app, &session, &csrf).await;
+async fn desktop_avatar_upload_delete_and_website_refresh_share_one_account() -> anyhow::Result<()>
+{
+    let (_dir, state, app, session, csrf) = setup().await?;
+    let (key, secret, user) = enroll(&app, &session, &csrf).await?;
     let user_id = user["user_id"].as_str().unwrap();
-    let website_url = vnox_hub::avatar::replace(&state.database, user_id, &test_png())
+    let website_url = vnox_hub::avatar::replace(&state.database, user_id, &test_png()?)
         .await
         .unwrap();
     let (status, fresh) = call(
@@ -407,7 +408,7 @@ async fn desktop_avatar_upload_delete_and_website_refresh_share_one_account() {
         json!({"refresh_secret":secret}),
         None,
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fresh["user"]["avatar_url"], website_url);
     let claims: Value = serde_json::from_slice(
@@ -421,10 +422,10 @@ async fn desktop_avatar_upload_delete_and_website_refresh_share_one_account() {
         "/v1/auth/desktop/avatar",
         &key,
         &secret,
-        test_png(),
+        test_png()?,
         store::now(),
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(uploaded["user"]["user_id"], user_id);
     let url = uploaded["user"]["avatar_url"].as_str().unwrap();
@@ -450,17 +451,19 @@ async fn desktop_avatar_upload_delete_and_website_refresh_share_one_account() {
         Vec::new(),
         store::now(),
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         deleted["user"]["avatar_url"],
         format!("/v1/avatars/default-v2/{user_id}")
     );
+    Ok(())
 }
 #[tokio::test]
-async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() {
-    let (_dir, _state, app, session, csrf) = setup().await;
-    let (key, secret, user) = enroll(&app, &session, &csrf).await;
+async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() -> anyhow::Result<()>
+{
+    let (_dir, _state, app, session, csrf) = setup().await?;
+    let (key, secret, user) = enroll(&app, &session, &csrf).await?;
     let (status, updated) = mutate(
         &app,
         "POST",
@@ -470,7 +473,7 @@ async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() 
         br#"{"display_name":"  New Name  "}"#.to_vec(),
         store::now(),
     )
-    .await;
+    .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["user"]["display_name"], "New Name");
     assert_eq!(updated["user"]["handle"], user["handle"]);
@@ -481,7 +484,7 @@ async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() 
         json!({"refresh_secret":secret}),
         None,
     )
-    .await;
+    .await?;
     let claim: Value = serde_json::from_slice(
         &hex::decode(fresh["account_proof"]["claims"].as_str().unwrap()).unwrap(),
     )
@@ -498,7 +501,7 @@ async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() 
                 serde_json::to_vec(&json!({"display_name":name})).unwrap(),
                 store::now()
             )
-            .await
+            .await?
             .0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
@@ -513,15 +516,17 @@ async fn desktop_profile_name_changes_without_handle_or_identity_reassignment() 
             serde_json::to_vec(&json!({"display_name":"x".repeat(65)})).unwrap(),
             store::now()
         )
-        .await
+        .await?
         .0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    Ok(())
 }
 #[tokio::test]
-async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_png() {
-    let (_dir, state, app, session, csrf) = setup().await;
-    let (key, secret, _) = enroll(&app, &session, &csrf).await;
+async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_png()
+-> anyhow::Result<()> {
+    let (_dir, state, app, session, csrf) = setup().await?;
+    let (key, secret, _) = enroll(&app, &session, &csrf).await?;
     let other = ed25519_dalek::SigningKey::generate(&mut rand::rng());
     for (signer, secret, time) in [
         (&other, secret.as_str(), store::now()),
@@ -539,10 +544,10 @@ async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_
                 "/v1/auth/desktop/avatar",
                 signer,
                 secret,
-                test_png(),
+                test_png()?,
                 time
             )
-            .await
+            .await?
             .0,
             StatusCode::UNAUTHORIZED
         );
@@ -557,7 +562,7 @@ async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_
             b"not png".to_vec(),
             store::now()
         )
-        .await
+        .await?
         .0,
         StatusCode::UNSUPPORTED_MEDIA_TYPE
     );
@@ -571,7 +576,7 @@ async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_
             vec![0; 2 * 1024 * 1024 + 1],
             store::now()
         )
-        .await
+        .await?
         .0,
         StatusCode::PAYLOAD_TOO_LARGE
     );
@@ -589,7 +594,7 @@ async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_
             Vec::new(),
             store::now()
         )
-        .await
+        .await?
         .0,
         StatusCode::UNAUTHORIZED
     );
@@ -607,8 +612,9 @@ async fn desktop_avatar_requires_live_secret_device_signature_and_bounded_valid_
             br#"{"display_name":"Changed"}"#.to_vec(),
             store::now()
         )
-        .await
+        .await?
         .0,
         StatusCode::UNAUTHORIZED
     );
+    Ok(())
 }

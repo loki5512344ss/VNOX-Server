@@ -6,7 +6,7 @@
 //! rejected with `ErrorCode::RateLimited`.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use crate::domain::session::SessionStore;
@@ -48,7 +48,7 @@ impl RateLimiter {
         if !attachment_fetch && self.rate_per_sec <= 0.0 {
             return true;
         }
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_buckets();
         let now = Instant::now();
         let bucket = guard
             .entry(session_id.to_string())
@@ -77,7 +77,7 @@ impl RateLimiter {
 
     /// Remove a session's bucket on disconnect.
     pub fn remove(&self, session_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_buckets();
         guard.remove(session_id);
     }
 
@@ -87,66 +87,28 @@ impl RateLimiter {
     pub async fn prune_dead(&self, sessions: &SessionStore) -> usize {
         let live: Vec<String> = sessions.read().await.keys().cloned().collect();
         let live_set: std::collections::HashSet<String> = live.into_iter().collect();
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_buckets();
         let before = guard.len();
         guard.retain(|sid, _| live_set.contains(sid));
         before - guard.len()
     }
-}
 
+    fn lock_buckets(&self) -> MutexGuard<'_, HashMap<String, Bucket>> {
+        match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("rate limiter bucket lock was poisoned; recovering its state");
+                let guard = poisoned.into_inner();
+                self.inner.clear_poison();
+                guard
+            }
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn allows_within_burst() {
-        let r = RateLimiter::new(10.0, 3);
-        assert!(r.try_consume("s1"));
-        assert!(r.try_consume("s1"));
-        assert!(r.try_consume("s1"));
-        assert!(!r.try_consume("s1")); // bucket empty
-    }
-
-    #[test]
-    fn independent_buckets_per_session() {
-        let r = RateLimiter::new(10.0, 1);
-        assert!(r.try_consume("s1"));
-        assert!(!r.try_consume("s1"));
-        assert!(r.try_consume("s2"));
-    }
-
-    #[test]
-    fn disabled_when_rate_zero() {
-        let r = RateLimiter::new(0.0, 1);
-        for _ in 0..100 {
-            assert!(r.try_consume("s1"));
-        }
-    }
-
-    #[test]
-    fn image_history_budget_is_separate_and_removed_with_session() {
-        let r = RateLimiter::new(0.1, 1);
-        for _ in 0..50 {
-            assert!(r.try_consume_attachment_fetch("s1"));
-        }
-        assert!(!r.try_consume_attachment_fetch("s1"));
-        assert!(
-            r.try_consume("s1"),
-            "downloads must not consume chat tokens"
-        );
-        assert!(!r.try_consume("s1"));
-        assert!(r.try_consume_attachment_fetch("s2"));
-        r.remove("s1");
-        assert!(r.try_consume_attachment_fetch("s1"));
-    }
-
-    #[test]
-    fn remove_clears_bucket() {
-        let r = RateLimiter::new(0.1, 1);
-        assert!(r.try_consume("s1"));
-        assert!(!r.try_consume("s1"));
-        r.remove("s1");
-        // After removal, a fresh bucket is created with full burst.
-        assert!(r.try_consume("s1"));
-    }
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/unit/domain_rate_limit.rs"
+    ));
 }

@@ -19,16 +19,16 @@ struct Fixture {
     state: Arc<HubState>,
     app: Router,
 }
-async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+async fn fixture() -> anyhow::Result<Fixture> {
+    let dir = tempfile::tempdir()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
     }
-    let issuer = Issuer::load_or_create(dir.path()).unwrap();
-    let pool = database::open(dir.path(), &issuer).await.unwrap();
-    let auth = auth::AuthService::with_provider(pool.clone(), ORIGIN.parse().unwrap(), None);
+    let issuer = Issuer::load_or_create(dir.path())?;
+    let pool = database::open(dir.path(), &issuer).await?;
+    let auth = auth::AuthService::with_provider(pool.clone(), ORIGIN.parse()?, None);
     let state = Arc::new(HubState {
         database: pool,
         auth: Arc::new(auth),
@@ -36,11 +36,11 @@ async fn fixture() -> Fixture {
         smtp_configured: false,
         started: std::time::Instant::now(),
     });
-    Fixture {
+    Ok(Fixture {
         _dir: dir,
         app: web::router(state.clone()),
         state,
-    }
+    })
 }
 async fn call(
     f: &Fixture,
@@ -49,10 +49,8 @@ async fn call(
     body: Value,
     origin: &str,
     csrf_ok: bool,
-) -> (StatusCode, Value) {
-    let (token, csrf) = store::create_session(&f.state.database, user)
-        .await
-        .unwrap();
+) -> anyhow::Result<(StatusCode, Value)> {
+    let (token, csrf) = store::create_session(&f.state.database, user).await?;
     let req = Request::builder()
         .method("POST")
         .uri(path)
@@ -60,26 +58,28 @@ async fn call(
         .header("content-type", "application/json")
         .header("cookie", format!("__Host-vnox_session={token}"))
         .header("x-csrf-token", if csrf_ok { csrf } else { "bad".into() })
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let r = f.app.clone().oneshot(req).await.unwrap();
+        .body(Body::from(body.to_string()))?;
+    let r = f.app.clone().oneshot(req).await?;
     let status = r.status();
-    let bytes = to_bytes(r.into_body(), 2048).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    let bytes = to_bytes(r.into_body(), 2048).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
 }
-fn generated(name: &str) {
-    let (word, digits) = name.rsplit_once('_').unwrap();
+fn generated(name: &str) -> anyhow::Result<()> {
+    let (word, digits) = name
+        .rsplit_once('_')
+        .ok_or_else(|| anyhow::anyhow!("generated name has no suffix"))?;
     assert!(word.chars().all(|c| ('а'..='я').contains(&c) || c == 'ё'));
     assert_eq!(digits.len(), 4);
     assert!(digits.bytes().all(|c| c.is_ascii_digit()));
+    Ok(())
 }
 #[tokio::test]
 async fn names_are_generated_once_for_both_providers_and_user_names_survive_login() {
-    let f = fixture().await;
+    let f = fixture().await.expect("fixture setup failed");
     let mail = store::upsert_email_identity(&f.state.database, "first@example.org")
         .await
         .unwrap();
-    generated(&mail.display_name);
+    generated(&mail.display_name).expect("generated name validation failed");
     let profile = GitHubProfile {
         id: 1234,
         login: "provider_private_login".into(),
@@ -89,7 +89,7 @@ async fn names_are_generated_once_for_both_providers_and_user_names_survive_logi
     let github = store::upsert_identity(&f.state.database, &profile)
         .await
         .unwrap();
-    generated(&github.display_name);
+    generated(&github.display_name).expect("generated name validation failed");
     assert_ne!(github.display_name, "Provider Name");
     assert!(
         store::onboarding_pending(&f.state.database, &github.user_id)
@@ -106,7 +106,8 @@ async fn names_are_generated_once_for_both_providers_and_user_names_survive_logi
             ORIGIN,
             true,
         )
-        .await;
+        .await
+        .expect("request helper failed");
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["display_name"], "Моё имя");
         assert!(
@@ -129,7 +130,7 @@ async fn names_are_generated_once_for_both_providers_and_user_names_survive_logi
 }
 #[tokio::test]
 async fn decision_is_persisted_idempotently_and_not_created_for_existing_accounts() {
-    let f = fixture().await;
+    let f = fixture().await.expect("fixture setup failed");
     let user = store::upsert_email_identity(&f.state.database, "new@example.org")
         .await
         .unwrap();
@@ -149,6 +150,7 @@ async fn decision_is_persisted_idempotently_and_not_created_for_existing_account
                 true
             )
             .await
+            .expect("request helper failed")
             .0,
             StatusCode::OK
         );
@@ -182,7 +184,7 @@ async fn decision_is_persisted_idempotently_and_not_created_for_existing_account
 }
 #[tokio::test]
 async fn session_exposes_pending_and_actions_require_origin_csrf_and_valid_name() {
-    let f = fixture().await;
+    let f = fixture().await.expect("fixture setup failed");
     let user = store::upsert_email_identity(&f.state.database, "secure@example.org")
         .await
         .unwrap();
@@ -216,6 +218,7 @@ async fn session_exposes_pending_and_actions_require_origin_csrf_and_valid_name(
                     csrf
                 )
                 .await
+                .expect("request helper failed")
                 .0,
                 StatusCode::FORBIDDEN
             );
@@ -232,6 +235,7 @@ async fn session_exposes_pending_and_actions_require_origin_csrf_and_valid_name(
                 true
             )
             .await
+            .expect("request helper failed")
             .0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
@@ -246,6 +250,7 @@ async fn session_exposes_pending_and_actions_require_origin_csrf_and_valid_name(
             true
         )
         .await
+        .expect("request helper failed")
         .0,
         StatusCode::BAD_REQUEST
     );
@@ -259,6 +264,7 @@ async fn session_exposes_pending_and_actions_require_origin_csrf_and_valid_name(
             true
         )
         .await
+        .expect("request helper failed")
         .0,
         StatusCode::BAD_REQUEST
     );

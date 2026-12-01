@@ -24,7 +24,10 @@ pub async fn handle_reaction_add(
 
     // Verify message exists in the channel
     let msg = state.storage.get_message(&payload.message_id).await?;
-    if msg.is_none() || msg.as_ref().unwrap().channel_id != payload.channel_id {
+    if !msg
+        .as_ref()
+        .is_some_and(|message| message.channel_id == payload.channel_id)
+    {
         return Ok(());
     }
 

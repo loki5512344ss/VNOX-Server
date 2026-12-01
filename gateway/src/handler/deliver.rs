@@ -22,11 +22,9 @@ pub async fn deliver_frame(
         return Ok(());
     }
     if msg.data.len() >= crate::proto::PacketHeader::SIZE {
-        let hdr = crate::proto::PacketHeader::from_bytes(
-            msg.data[..crate::proto::PacketHeader::SIZE]
-                .try_into()
-                .unwrap(),
-        );
+        let header_bytes: [u8; crate::proto::PacketHeader::SIZE] =
+            msg.data[..crate::proto::PacketHeader::SIZE].try_into()?;
+        let hdr = crate::proto::PacketHeader::from_bytes(&header_bytes);
         if let Some(packet) = crate::proto::PacketId::from_u16(hdr.packet_id)
             && matches!(
                 packet,

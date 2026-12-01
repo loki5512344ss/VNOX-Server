@@ -4,7 +4,10 @@ use crate::{
     domain::{permissions::Permissions, storage::webhooks::Hook},
     handler::Ctx,
     net::{io, state::State},
-    proto::*,
+    proto::{
+        ErrorCode, PacketId, WebhookErrorResult, WebhookInfo, WebhookListResult, WebhookRequest,
+        WebhookResult, to_payload,
+    },
 };
 use anyhow::Result;
 use prost::Message;

@@ -51,10 +51,28 @@ pub fn open(master: &[u8; 32], id: &str, encoded: &[u8]) -> Result<String> {
 }
 
 pub fn sign(secret: &str, body: &[u8]) -> String {
-    let mut mac = <Hmac<Sha256> as hmac::digest::KeyInit>::new_from_slice(secret.as_bytes())
-        .expect("HMAC permits any key length");
-    mac.update(body);
-    hex::encode(mac.finalize().into_bytes())
+    const BLOCK_SIZE: usize = 64;
+    let key = if secret.len() > BLOCK_SIZE {
+        Sha256::digest(secret.as_bytes()).to_vec()
+    } else {
+        secret.as_bytes().to_vec()
+    };
+    let mut inner_pad = [0x36; BLOCK_SIZE];
+    let mut outer_pad = [0x5c; BLOCK_SIZE];
+    for (index, byte) in key.iter().enumerate() {
+        inner_pad[index] ^= byte;
+        outer_pad[index] ^= byte;
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(body);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_digest);
+    hex::encode(outer.finalize())
 }
 
 pub fn verify(secret: &str, body: &[u8], signature: &str) -> bool {
@@ -71,23 +89,10 @@ pub fn verify(secret: &str, body: &[u8], signature: &str) -> bool {
     mac.update(body);
     mac.verify_slice(&raw).is_ok()
 }
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    #[test]
-    fn github_reference_signature_and_tampering() {
-        let key = "It's a Secret to Everybody";
-        let body = b"Hello, World!";
-        let signature = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
-        assert!(verify(key, body, signature));
-        assert!(!verify(key, b"changed", signature));
-    }
-    #[test]
-    fn protected_secret_is_bound_to_hook_identity() {
-        let blob = seal(&[7; 32], "first", "secret").unwrap();
-        assert_eq!(open(&[7; 32], "first", &blob).unwrap(), "secret");
-        assert!(open(&[7; 32], "second", &blob).is_err());
-        assert!(open(&[8; 32], "first", &blob).is_err());
-    }
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/unit/webhooks_secrets.rs"
+    ));
 }

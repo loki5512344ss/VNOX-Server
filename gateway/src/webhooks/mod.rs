@@ -97,4 +97,9 @@ pub(crate) fn valid_content(content: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/unit/webhooks.rs"
+    ));
+}

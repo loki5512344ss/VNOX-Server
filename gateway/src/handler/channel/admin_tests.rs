@@ -1,4 +1,3 @@
-use super::*;
 use crate::{
     domain::{channels, config, session, storage::Storage},
     handler::{Ctx, dispatch},
@@ -487,3 +486,4 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
     drop(state);
     std::fs::remove_dir_all(dir).unwrap();
 }
+use super::State;

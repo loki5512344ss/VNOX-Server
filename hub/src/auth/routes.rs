@@ -113,7 +113,12 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     }
     found
 }
-fn set_cookie(response: &mut Response, name: &'static str, value: String, ttl: i64) {
+fn set_cookie(
+    response: &mut Response,
+    name: &'static str,
+    value: String,
+    ttl: i64,
+) -> anyhow::Result<()> {
     let value = Cookie::build((name, value))
         .secure(true)
         .http_only(true)
@@ -124,7 +129,8 @@ fn set_cookie(response: &mut Response, name: &'static str, value: String, ttl: i
         .to_string();
     response
         .headers_mut()
-        .append(header::SET_COOKIE, value.parse().expect("generated cookie"));
+        .append(header::SET_COOKIE, value.parse()?);
+    Ok(())
 }
 fn client_ip(headers: &HeaderMap) -> String {
     // The loopback-only service trusts only the reverse proxy, which overwrites this header.
@@ -173,7 +179,9 @@ async fn start(State(state): State<Arc<HubState>>, headers: HeaderMap) -> Respon
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     }
     let mut response = Redirect::to(provider.authorize(csrf, challenge).as_str()).into_response();
-    set_cookie(&mut response, BROWSER, browser, store::LOGIN_TTL);
+    if set_cookie(&mut response, BROWSER, browser, store::LOGIN_TTL).is_err() {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    }
     response
 }
 #[derive(Deserialize)]
@@ -214,10 +222,15 @@ async fn callback(
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     };
     drop_old_session(auth, &headers).await;
-    let mut response =
-        Redirect::to(auth.origin.join("account").expect("fixed path").as_str()).into_response();
-    set_cookie(&mut response, SESSION, token, store::SESSION_TTL);
-    set_cookie(&mut response, BROWSER, String::new(), 0);
+    let Ok(account_url) = auth.origin.join("account") else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    };
+    let mut response = Redirect::to(account_url.as_str()).into_response();
+    if set_cookie(&mut response, SESSION, token, store::SESSION_TTL).is_err()
+        || set_cookie(&mut response, BROWSER, String::new(), 0).is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    }
     response
 }
 /// A fresh login replaces any session the browser already holds (no session fixation).
@@ -324,7 +337,9 @@ async fn email_start(
         })),
     )
         .into_response();
-    set_cookie(&mut response, EMAIL_BROWSER, browser, email::CODE_TTL);
+    if set_cookie(&mut response, EMAIL_BROWSER, browser, email::CODE_TTL).is_err() {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    }
     response
 }
 
@@ -377,8 +392,11 @@ async fn email_verify(
         json!({"authenticated":true,"user":user,"csrf_token":csrf,"onboarding_pending":pending}),
     )
     .into_response();
-    set_cookie(&mut response, SESSION, token, store::SESSION_TTL);
-    set_cookie(&mut response, EMAIL_BROWSER, String::new(), 0);
+    if set_cookie(&mut response, SESSION, token, store::SESSION_TTL).is_err()
+        || set_cookie(&mut response, EMAIL_BROWSER, String::new(), 0).is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    }
     response
 }
 async fn session(State(state): State<Arc<HubState>>, headers: HeaderMap) -> Response {
@@ -445,6 +463,8 @@ async fn logout(State(state): State<Arc<HubState>>, headers: HeaderMap) -> Respo
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
-    set_cookie(&mut response, SESSION, String::new(), 0);
+    if set_cookie(&mut response, SESSION, String::new(), 0).is_err() {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
+    }
     response
 }

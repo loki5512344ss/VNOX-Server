@@ -1,4 +1,5 @@
-use super::*;
+
+use super::{BufferedPacket, JITTER_WINDOW, JitterBuffer, MAX_TARGET_MS, MIN_TARGET_MS};
 
 fn pkt(seq: u32, arrived_at: u64) -> BufferedPacket {
     BufferedPacket {

@@ -13,14 +13,14 @@ use vnox_hub::{
     web::{self, HubState},
 };
 
-fn private_directory() -> TempDir {
-    let directory = TempDir::new().unwrap();
+fn private_directory() -> anyhow::Result<TempDir> {
+    let directory = TempDir::new()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
     }
-    directory
+    Ok(directory)
 }
 
 fn config(values: &[(&str, &str)]) -> anyhow::Result<Config> {
@@ -55,10 +55,10 @@ fn rejects_incomplete_smtp_config_instead_of_silently_disabling_mail() {
 }
 
 #[test]
-fn issuer_identity_is_stable_and_private() {
-    let directory = private_directory();
-    let first = Issuer::load_or_create(directory.path()).unwrap();
-    let second = Issuer::load_or_create(directory.path()).unwrap();
+fn issuer_identity_is_stable_and_private() -> anyhow::Result<()> {
+    let directory = private_directory()?;
+    let first = Issuer::load_or_create(directory.path())?;
+    let second = Issuer::load_or_create(directory.path())?;
     assert_eq!(first.id, second.id);
     assert_eq!(first.public_key, second.public_key);
     #[cfg(unix)]
@@ -66,55 +66,50 @@ fn issuer_identity_is_stable_and_private() {
         use std::os::unix::fs::PermissionsExt;
         let path = directory.path().join("issuer.json");
         assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&path)?.permissions().mode() & 0o777,
             0o600
         );
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
         assert!(Issuer::load_or_create(directory.path()).is_err());
     }
+    Ok(())
 }
 
 #[test]
-fn corrupt_identity_does_not_get_replaced_with_a_new_issuer() {
-    let directory = private_directory();
-    let issuer = Issuer::load_or_create(directory.path()).unwrap();
+fn corrupt_identity_does_not_get_replaced_with_a_new_issuer() -> anyhow::Result<()> {
+    let directory = private_directory()?;
+    let issuer = Issuer::load_or_create(directory.path())?;
     let path = directory.path().join("issuer.json");
-    let original = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, original.replace(&issuer.public_key, &"0".repeat(64))).unwrap();
+    let original = std::fs::read_to_string(&path)?;
+    std::fs::write(&path, original.replace(&issuer.public_key, &"0".repeat(64)))?;
     assert!(Issuer::load_or_create(directory.path()).is_err());
-    assert!(
-        std::fs::read_to_string(path)
-            .unwrap()
-            .contains(&"0".repeat(64))
-    );
+    assert!(std::fs::read_to_string(path)?.contains(&"0".repeat(64)));
+    Ok(())
 }
 
-async fn state() -> (TempDir, Arc<HubState>) {
-    let directory = private_directory();
-    let issuer = Issuer::load_or_create(directory.path()).unwrap();
-    let pool = database::open(directory.path(), &issuer).await.unwrap();
-    (
+async fn state() -> anyhow::Result<(TempDir, Arc<HubState>)> {
+    let directory = private_directory()?;
+    let issuer = Issuer::load_or_create(directory.path())?;
+    let pool = database::open(directory.path(), &issuer).await?;
+    Ok((
         directory,
         Arc::new(HubState {
-            auth: Arc::new(
-                vnox_hub::auth::AuthService::new(
-                    pool.clone(),
-                    url::Url::parse("https://central.loki-code.dev").unwrap(),
-                    None,
-                )
-                .unwrap(),
-            ),
+            auth: Arc::new(vnox_hub::auth::AuthService::new(
+                pool.clone(),
+                url::Url::parse("https://central.loki-code.dev")?,
+                None,
+            )?),
             database: pool,
             issuer,
             smtp_configured: true,
             started: Instant::now(),
         }),
-    )
+    ))
 }
 
 #[tokio::test]
-async fn database_migrations_persist_and_refuse_a_different_issuer() {
-    let (directory, state) = state().await;
+async fn database_migrations_persist_and_refuse_a_different_issuer() -> anyhow::Result<()> {
+    let (directory, state) = state().await?;
     let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('accounts','devices','servers')")
         .fetch_one(&state.database).await.unwrap();
     assert_eq!(tables, 3);
@@ -123,14 +118,15 @@ async fn database_migrations_persist_and_refuse_a_different_issuer() {
         .await
         .unwrap();
     pool.close().await;
-    let other_dir = private_directory();
-    let other = Issuer::load_or_create(other_dir.path()).unwrap();
+    let other_dir = private_directory()?;
+    let other = Issuer::load_or_create(other_dir.path())?;
     assert!(database::open(directory.path(), &other).await.is_err());
+    Ok(())
 }
 
 #[tokio::test]
-async fn readiness_reflects_database_failure() {
-    let (_directory, state) = state().await;
+async fn readiness_reflects_database_failure() -> anyhow::Result<()> {
+    let (_directory, state) = state().await?;
     let app = web::router(state.clone());
     let response = app
         .clone()
@@ -154,11 +150,12 @@ async fn readiness_reflects_database_failure() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
 }
 
 #[tokio::test]
-async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() {
-    let (_directory, state) = state().await;
+async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() -> anyhow::Result<()> {
+    let (_directory, state) = state().await?;
     let app = web::router(state);
     let response = app
         .clone()
@@ -221,14 +218,16 @@ async fn capabilities_and_routes_do_not_pretend_authentication_is_ready() {
             .unwrap();
         assert_eq!(response.status(), expected);
     }
+    Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn refuses_a_world_readable_data_directory() {
+fn refuses_a_world_readable_data_directory() -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let directory = private_directory();
-    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let directory = private_directory()?;
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))?;
     assert!(Issuer::load_or_create(directory.path()).is_err());
     assert!(!directory.path().join("issuer.json").exists());
+    Ok(())
 }
