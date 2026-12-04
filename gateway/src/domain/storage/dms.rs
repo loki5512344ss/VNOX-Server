@@ -14,6 +14,26 @@ struct DmMsgRow {
 }
 
 impl super::Storage {
+    /// Resolves a DM peer's AUTH device to its immutable Phase 1 account binding.
+    /// Unregistered devices have no account metadata, even when currently online.
+    pub async fn get_dm_account_id(&self, device_id: &str) -> Result<Option<String>> {
+        let account_id = match &self.pool {
+            Pool::Sqlite(p) => {
+                sqlx::query_scalar("SELECT account_id FROM lnex_devices WHERE device_id=?")
+                    .bind(device_id)
+                    .fetch_optional(p)
+                    .await?
+            }
+            Pool::Postgres(p) => {
+                sqlx::query_scalar("SELECT account_id FROM lnex_devices WHERE device_id=$1")
+                    .bind(device_id)
+                    .fetch_optional(p)
+                    .await?
+            }
+        };
+        Ok(account_id)
+    }
+
     pub async fn find_or_create_dm(&self, user1: &str, user2: &str) -> Result<(String, i64)> {
         let (u1, u2) = if user1 < user2 {
             (user1, user2)

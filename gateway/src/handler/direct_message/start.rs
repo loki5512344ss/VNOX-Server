@@ -64,6 +64,11 @@ pub async fn handle_dm_start(
         .get_dm_user_id(&dm_id, &my_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("user not in DM"))?;
+    let other_account_id = state
+        .storage
+        .get_dm_account_id(&other_id)
+        .await?
+        .unwrap_or_default();
     let nickname = state
         .storage
         .get_dm_nickname(&other_id)
@@ -80,6 +85,7 @@ pub async fn handle_dm_start(
         other_nickname: nickname,
         messages,
         unread_count: unread_count as u32,
+        other_account_id,
     };
     io::send_frame(stream, PacketId::DmStart, seq, &to_payload(&resp)).await?;
     Ok(())

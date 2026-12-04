@@ -16,7 +16,7 @@ with to-device delivery, device list, opaque blob storage for E2EE.
 
 ## Phases
 
-- [ ] Phase 1: to-device + device list + opaque blob storage + tables
+- [x] Phase 1: to-device + device list + opaque blob storage + tables — commit `f6ac00f089ccc85369fbe7b861022b40c5f66889`; [contract](docs/02-protocol/lnex-phase1.md), [verification](docs/02-protocol/lnex-phase1-verification.md) (65 Phase 1 integration tests passed; live PostgreSQL test remains ignored).
 - [ ] Phase 2: server endpoints for key sharing / cross-signing / backup
 - [ ] Phase 3: profiles, guilds, permissions enforcement
 - [ ] Phase 4: optional SFrame for voice

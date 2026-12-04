@@ -285,6 +285,7 @@ message DmStartResponse {
   string            other_nickname = 3;
   repeated DmMessage messages      = 4;
   uint32            unread_count   = 5;
+  string            other_account_id = 6;
 }
 
 message DmMessage {
