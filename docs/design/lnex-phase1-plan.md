@@ -6,7 +6,7 @@
 
 **Architecture:** Extend the existing Storage with transactional SQLite/PostgreSQL tables and six additive protobuf packet IDs. Keep v4 admission untouched except optional post-admission capability fields; derive all acting identities from the admitted session. Storage enforces durable initiating-account mutation budgets and sender queue shares independently of session throttling. Task 2 owns protobuf/storage contracts; Task 3 consumes them and owns real dispatch integration.
 
-**Tech Stack:** Existing workspace Rust minimum (currently 1.94, inherited from workspace Cargo.toml), Tokio, SQLx SQLite/PostgreSQL, prost, UUID, hex, SHA-256; existing TLS admission. No new dependencies or JSON wire codec; do not change the workspace toolchain requirement.
+**Tech Stack:** Existing workspace Rust minimum (1.100, inherited from workspace Cargo.toml; Nix pins 1.100.1), Tokio, SQLx SQLite/PostgreSQL, prost, UUID, hex, SHA-256; existing TLS admission. No new dependencies or JSON wire codec; do not change the workspace toolchain requirement as part of LNEx Phase 1.
 
 **Spec:** [Authoritative contract](../02-protocol/lnex-phase1.md), especially section 7 for exact shared signatures and types. Source requirement: `/storage/project/rust/Vnox/design/MERGE_PLAN.md`, Phase 1.
 

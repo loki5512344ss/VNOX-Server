@@ -13,37 +13,36 @@ edition      = "2024"
 license      = "LGPL-3.0-or-later"
 authors      = ["VNOX Contributors"]
 repository   = "https://git.wihuk.pro/boba/VNOX-Server.git"
-rust-version = "1.94"
+rust-version = "1.100"
 
 [workspace.dependencies]
-tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-serde      = { version = "1", features = ["derive"] }
-serde_json = "1"
-ed25519-dalek    = { version = "3", features = ["rand_core"] }
-chacha20poly1305 = "0.11"
-rand             = "0.10"
-uuid = { version = "1", features = ["v4"] }
-hex = "0.4"
-sha2 = "0.11"
-tracing            = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-anyhow    = "1"
-toml = "1.1"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+serde      = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.155"
+ed25519-dalek    = { version = "3.0.0", features = ["rand_core"] }
+chacha20poly1305 = "0.11.0"
+rand             = "0.10.4"
+uuid = { version = "1.29.3", features = ["v4"] }
+hex = "0.4.3"
+sha2 = "0.11.3"
+tracing            = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+anyhow    = "1.0.105"
+toml = "1.2.3"
 
 # Shared bounded HTTP clients for Hub OAuth and community webhooks.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "form", "query", "stream"] }
-hmac = "0.13"
-subtle = "2.6"
-prost = "0.14"
-prost-build = "0.14"
+hmac = "0.13.0"
+subtle = "2.6.1"
+prost = "0.14.6"
+prost-build = "0.14.6"
 
-# Clippy lints for all members. Warn-level for now (see .github/workflows/ci.yml,
-# where they are allowed until the existing violations are fixed); then flip to deny.
+# Clippy lints inherited by all workspace members and enforced in CI.
 [workspace.lints.clippy]
 wildcard_imports = "deny"
-unwrap_used = "warn"
-expect_used = "warn"
-panic = "warn"
-todo = "warn"
-unimplemented = "warn"
-dbg_macro = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"

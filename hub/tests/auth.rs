@@ -2,7 +2,6 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use oauth2::{CsrfToken, PkceCodeChallenge};
 use std::sync::Arc;
 use tower::ServiceExt;
 use vnox_hub::{
@@ -17,9 +16,9 @@ use vnox_hub::{
 };
 struct Fake(url::Url);
 impl IdentityProvider for Fake {
-    fn authorize(&self, state: CsrfToken, _: PkceCodeChallenge) -> url::Url {
+    fn authorize(&self, state: &str, _: &str) -> url::Url {
         let mut u = self.0.clone();
-        u.query_pairs_mut().append_pair("state", state.secret());
+        u.query_pairs_mut().append_pair("state", state);
         u
     }
     fn identify<'a>(
@@ -301,8 +300,8 @@ fn production_provider_uses_fixed_callback_and_s256_without_repository_scopes() 
         &origin,
     )
     .unwrap();
-    let (challenge, _) = PkceCodeChallenge::new_random_sha256();
-    let target = provider.authorize(CsrfToken::new("fixture-state".into()), challenge);
+    let (challenge, _) = auth::provider::new_pkce();
+    let target = provider.authorize("fixture-state", &challenge);
     assert_eq!(target.host_str(), Some("github.com"));
     let pairs = target
         .query_pairs()

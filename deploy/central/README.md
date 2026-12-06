@@ -46,11 +46,24 @@ as a routine binary-only rollback.
 - `/etc/nginx/sites-available/central.loki-code.dev`: dedicated virtual host.
 
 Only copy explicitly authorized SMTP keys from the existing service in-process.
-Do not dump Docker environment/config, source secrets into shell logs, add them to
+Do not dump service environment/config, source secrets into shell logs, add them to
 command arguments, publish them in preview pages or commit them. Displaying a
 successful SMTP test is enough; it does not require revealing credentials.
 
 ## Build and publish
+
+The binary release archive includes `vnox-hub`, `vnox-serverd`, `vnox-gateway`,
+`vnox-voice-node`, `config.example.toml`, both deployment trees, `LICENSE` and an
+internal `SHA256SUMS`. Verify the release-level `SHA256SUMS` against the downloaded
+archive before extracting, then verify the internal manifest. Community servers
+use [serverd installation](../server/README.md); Central uses this Hub unit and
+`hub.env`, not the community TOML. The flake package `vnox-server` is an alternative
+for community binaries and currently excludes Hub.
+
+The GNU Linux release binaries are built on Ubuntu 24.04 and require a compatible
+host glibc. Do not assume they run on this Ubuntu 22.04 deployment. Retain the
+static musl build below for this host, or verify runtime compatibility on the
+actual target before choosing a prebuilt binary.
 
 Build from `VNOX-Server/`, after tests/review, on the installed Rust toolchain:
 

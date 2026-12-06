@@ -1,5 +1,7 @@
 # Server dependency refresh
 
+> Historical audit snapshot: the versions and validation results below describe the earlier refresh. Current workspace minimum: Rust 1.100; Nix pins 1.100.1. Historical compiler versions and Docker tag checks below do not describe the current toolchain.
+
 Rust edition 2024; installed rustc1.99.0; declared workspace+children rust-version1.94 (SQLx0.9.0 requires1.94). Old declaration1.85 was already false. Older1.94 toolchain not independently tested.
 
 | Dependency | Old lock versions | New lock versions |

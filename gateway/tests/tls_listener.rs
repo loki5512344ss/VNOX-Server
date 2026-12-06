@@ -106,11 +106,13 @@ impl ServerCertVerifier for AcceptAll {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        #[allow(deprecated, reason = "test signatures use the configured ring backend")]
+        let provider = rustls::crypto::ring::default_provider();
         rustls::crypto::verify_tls12_signature(
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &provider.signature_verification_algorithms,
         )
     }
     fn verify_tls13_signature(
@@ -119,15 +121,19 @@ impl ServerCertVerifier for AcceptAll {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        #[allow(deprecated, reason = "test signatures use the configured ring backend")]
+        let provider = rustls::crypto::ring::default_provider();
         rustls::crypto::verify_tls13_signature(
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &provider.signature_verification_algorithms,
         )
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        #[allow(deprecated, reason = "test signatures use the configured ring backend")]
+        let provider = rustls::crypto::ring::default_provider();
+        provider
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -140,6 +146,7 @@ fn client_config(
     let verifier = Arc::new(AcceptAll {
         leaf: Mutex::new(None),
     });
+    #[allow(deprecated, reason = "test transport uses the configured ring backend")]
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))

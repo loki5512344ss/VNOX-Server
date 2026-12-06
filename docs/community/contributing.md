@@ -24,12 +24,13 @@ anyone can implement it under any license.
 
 ### Prerequisites
 
-- Rust stable (latest) — `rustup update stable`
+- Rust stable 1.100 or newer — `rustup toolchain install 1.100` (Nix pins 1.100.1)
 - System audio libraries:
   - Linux: `apt install libasound2-dev libopus-dev pkg-config`
   - macOS: `brew install opus`
   - Windows: opus ships with the crate, no extra step
-- Docker (optional, for running a local node)
+- For a local server, use `vnox-serverd` or the Nix flake package `vnox-server`;
+  [binary/systemd installation](../../deploy/server/README.md) covers service setup.
 
 ### Build
 
@@ -43,15 +44,16 @@ cargo build
 # Build release
 cargo build --release
 
-# Run gateway (dev mode)
-cargo run -p vnox-gateway -- --config dev/config.toml
+# Run combined gateway and voice relay (dev mode)
+cargo run -p vnox-serverd -- --config dev/config.toml
 
-# Run voice node
-cargo run -p vnox-voice-node -- --config dev/config.toml
-
-# Run client
+# Run client from the separate VNOX-Client checkout
 cargo run -p vnox-client
 ```
+
+The example config uses loopback listeners. Configure a trusted Central issuer
+before testing client admission; a running daemon with no issuer rejects clients.
+On Nix, run source commands through `nix develop --no-write-lock-file --command …`.
 
 ### Running tests
 

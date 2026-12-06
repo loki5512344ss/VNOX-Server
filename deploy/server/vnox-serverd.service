@@ -1,0 +1,32 @@
+[Unit]
+Description=Vnox Community Server (Gateway and Voice)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vnox-server
+Group=vnox-server
+WorkingDirectory=/var/lib/vnox-server
+Environment=VNOX_LOG=info
+ExecStart=/usr/local/bin/vnox-serverd --config /etc/vnox/config.toml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StateDirectory=vnox-server
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vnox-server
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+UMask=0077
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

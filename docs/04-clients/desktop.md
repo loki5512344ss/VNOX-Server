@@ -177,7 +177,7 @@ Settings are stored locally. No settings are synced to the server.
 ## Building from source
 
 ```bash
-# Prerequisites: Rust stable, system audio libs
+# Prerequisites: Rust stable 1.100+, system audio libs
 
 # Linux (Ubuntu/Debian)
 apt install libasound2-dev libopus-dev

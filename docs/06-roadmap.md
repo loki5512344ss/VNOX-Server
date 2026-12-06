@@ -97,7 +97,7 @@ Goal: a working voice + chat system you can actually use.
 - [x] Gateway: auth, sessions, channels, text chat
 - [x] Voice node: authenticated encrypted UDP relay with per-sender jitter buffers
 - [x] SQLite storage: message history, user records
-- [x] Docker + systemd deployment ([Dockerfile](../Dockerfile), [docker-compose.yml](../docker-compose.yml))
+- [x] Binary + systemd deployment ([installation](../deploy/server/README.md), [unit](../deploy/server/vnox-serverd.service)); Nix package `vnox-server` is an alternative.
 - [x] config.toml reference ([configuration.md](../03-server/configuration.md), [dev/README.md](../../dev/README.md))
 
 ### Client

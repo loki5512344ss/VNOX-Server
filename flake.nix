@@ -21,7 +21,9 @@
         lib = pkgs.lib;
         version = (lib.importTOML ./Cargo.toml).workspace.package.version;
 
-        rustToolchain = pkgs.rust-bin.stable.latest.minimal;
+        # Pin the verified compiler for both package builds and the dev shell.
+        rustVersion = "1.100.1";
+        rustToolchain = pkgs.rust-bin.stable.${rustVersion}.minimal;
         rustPlatform = pkgs.makeRustPlatform {
           cargo = rustToolchain;
           rustc = rustToolchain;
@@ -67,7 +69,7 @@
         devShells.default = pkgs.mkShell {
           inputsFrom = [ vnox-server ];
           packages = [
-            (pkgs.rust-bin.stable.latest.default.override {
+            (pkgs.rust-bin.stable.${rustVersion}.default.override {
               extensions = [ "rust-src" "clippy" "rustfmt" ];
             })
           ];

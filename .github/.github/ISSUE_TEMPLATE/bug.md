@@ -23,7 +23,7 @@ labels: bug
 - OS:
 - VNOX version:
 - LNEx version:
-- Install method: Docker / systemd / binary / built from source
+- Install method: systemd / release binary / Nix (`vnox-server`) / built from source
 
 ## Logs
 

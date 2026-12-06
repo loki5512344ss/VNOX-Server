@@ -5,7 +5,7 @@
 **Not Discord. Not TeamSpeak. Not someone else's cloud.**
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.94%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org/)
 [![Status: Phase 1](https://img.shields.io/badge/status-phase%201%20%E2%80%94%20implemented-yellow.svg)](docs/00-status.md)
 
 ---
@@ -115,7 +115,20 @@ See [docs/00-status.md](docs/00-status.md) for a full breakdown.
 
 ## Quick start
 
-**Requirements:** Rust 1.94+, a running [VNOX Client](../VNOX-Client/)
+Download the Linux binary release for your architecture, verify the release-level
+`SHA256SUMS` before extracting, then verify the archive's internal `SHA256SUMS`.
+Releases contain `vnox-serverd`, `vnox-gateway`, `vnox-voice-node`, `vnox-hub`,
+`config.example.toml`, both deployment trees and `LICENSE`.
+Follow the [binary/systemd installation guide](deploy/server/README.md) for the
+dedicated user, `/etc/vnox/config.toml`, `/var/lib/vnox-server`, TLS and backups.
+
+For a foreground launch after preparing the config and writable data paths:
+
+```bash
+./vnox-serverd --config /absolute/path/config.toml
+```
+
+For development from source, use Rust 1.100+ (Nix pins 1.100.1):
 
 ```bash
 # Run from VNOX-Server/
@@ -126,13 +139,46 @@ The combined daemon connects gateway authorization to the voice relay through
 an in-process bridge. Separate gateway and voice-node processes do not yet
 exchange voice credentials; the standalone relay rejects voice traffic.
 
-The client connects to `127.0.0.1:7600` by default. Config reference: [dev/README.md](dev/README.md).
+The example binds gateway TCP 7600, voice UDP 7700 and admin HTTP 7601 to
+loopback. For remote clients adjust gateway/voice binds and firewall rules while
+keeping `gateway.admin_bind = "127.0.0.1:7601"` explicit. Configure
+`gateway.central_account` with your trusted Central issuer UUID/public key;
+without it every client admission is rejected. Config reference: [dev/README.md](dev/README.md).
 
-### Docker
+### Source guardrails
+
+Run `bash scripts/check-structure.sh` for GitHub annotations and per-rule counts,
+and `bash tests/check-structure.sh` for temporary-tree fixture tests. The guard
+requires Bash 4+, Perl, find, sort and awk. It defaults to warnings with exit 0;
+`VNOX_STRUCTURE_MODE=error` keeps warning annotations and exits 1 when violations exist.
+`VNOX_MAX_FILE_LINES` defaults to 300 for `.rs` and `.slint` files, and
+`VNOX_MAX_FILES_PER_DIR` defaults to 4 direct `.rs`, `.slint` and `.proto` files.
+
+The guard also checks multiline inline `cfg(test)` modules in production Rust,
+`allow` attributes without `reason =`, and TODO/FIXME lines without a link such
+as `(TODO.md)` or `[entry](../TODO.md#entry)`. Hygiene checks scan source files
+only, including tests; directories named `tests/` are exempt only from the inline
+test module rule. External test module declarations require an explicit `#[path]`
+attribute, placed before or after `#[cfg(test)]`. Structural
+attribute checks ignore comments, character literals and string literals while
+preserving Rust lifetimes. A filename such as `src/tests.rs` is still checked.
+This is a text-based
+guard, not a Rust parser; TODO/FIXME links must appear on the same line.
+Directories named `target`, `migrations`, `assets`, `deploy`, `plugins` and `.git`
+are excluded throughout the tree. Markdown documents and data files are not
+scanned. CI runs `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+without lint suppression flags.
+
+### Nix package
 
 ```bash
-docker-compose up
+nix build --no-write-lock-file .#vnox-server
+./result/bin/vnox-serverd --config /absolute/path/config.toml
 ```
+
+The `vnox-server` flake package includes the daemon, gateway and voice node;
+Central Hub is distributed separately in the release archive. Nix service setup
+is described in the [installation guide](deploy/server/README.md#nix-alternative-and-foreground-launch).
 
 ### Build dependencies
 

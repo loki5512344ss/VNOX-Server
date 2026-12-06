@@ -46,7 +46,7 @@ Last updated: 2026-10-25.
 - **Audio pipeline:** PTT / VAD / always-on modes, configurable bitrate, jitter buffer.
 - **Noise suppression:** RNNoise (feature-gated, off by default).
 - **Bookmarks:** save/remove nodes in connect screen.
-- **Docker:** multi-stage builds for gateway + voice-node, docker-compose.
+- **Deployment:** binary releases and a hardened [community systemd unit](../deploy/server/README.md); the flake package is `vnox-server`.
 - **UDP voice encryption:** ChaCha20-Poly1305 AEAD on voice packets (Phase 1.1 — DONE).
 - **Direct Messages:** 1:1 DM with persistent history, canonical DM ID format (Phase 1.1 — DONE).
   - Protocol: DmStart (0x0060), DmMessage (0x0061), DmHistory (0x0062), DmReadAck, DmSearch.
@@ -95,7 +95,7 @@ Last updated: 2026-10-25.
 | Rate limiting | ✅ DONE |
 | Prometheus metrics | ✅ DONE |
 | Identity keypair encryption at rest (Argon2id passphrase) | ✅ DONE |
-| Published Docker images (`ghcr.io/vnox/...`) | Not published yet |
+| Binary distribution | Release archives contain all four binaries, config example, deployment templates, license and SHA256 checksums; see [installation](../deploy/server/README.md). |
 | Server-side channel create/edit/delete | Implemented; further permission changes need regression tests. |
 | Federation protocol spec | Phase 3 |
 
@@ -121,12 +121,12 @@ Use `dev/config.toml`. See [dev/README.md](../dev/README.md).
 Quick start:
 
 ```sh
-cargo run -p vnox-gateway -- --config dev/config.toml
-cargo run -p vnox-voice-node -- --config dev/config.toml
-cargo run -p vnox-client
+cargo run -p vnox-serverd -- --config dev/config.toml
 ```
 
-Automated voice relay check (gateway + voice-node must already be running):
+Use a separate client checkout for client commands. Configure the trusted Central
+issuer in the gateway config before testing admission. Automated voice relay
+check (combined serverd must already be running):
 
 ```sh
 cargo run -p vnox-client --bin vnox-e2e-voice

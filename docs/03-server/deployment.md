@@ -1,221 +1,79 @@
 # Deployment
 
-> **Phase 1 note:** published container images and HTTP health checks are not available yet.
-> For local development, build from source and use [dev/README.md](../../dev/README.md).
+The supported community deployment is the **`vnox-serverd` binary**, optionally
+managed by systemd. It runs gateway and voice together with the in-process
+authorization bridge. Separate `vnox-gateway` and `vnox-voice-node` processes do
+not exchange voice credentials yet; the standalone relay rejects voice traffic.
 
-## Option A - Docker (when images are published)
+Follow the [step-by-step binary/systemd installation](../../deploy/server/README.md)
+for download and SHA256 verification, service account creation, configuration,
+TLS, firewall, activation, upgrades and consistent backups. The release archive
+contains all four binaries (`vnox-serverd`, `vnox-gateway`, `vnox-voice-node`,
+`vnox-hub`), `config.example.toml`, `deploy/server/`, `deploy/central/`, `LICENSE`,
+`README.md` and internal `SHA256SUMS`. The release-level `SHA256SUMS` verifies
+the archives before extraction. The Hub has its own
+[Central deployment guide](../../deploy/central/README.md).
 
-The fastest way to get a node running once official images exist.
+## Paths and network
 
-### Prerequisites
+| Setting | Distributed example | Community service installation |
+|---|---|---|
+| Config | `dev/config.toml` / `config.example.toml` | `/etc/vnox/config.toml` |
+| `storage.data_dir` | `./dev/data` | `/var/lib/vnox-server` |
+| `storage.sqlite_path` | `./dev/data/vnox.db` | `/var/lib/vnox-server/vnox.db` |
+| `gateway.bind` | `127.0.0.1:7600` (TCP TLS) | reachable interface, e.g. `0.0.0.0:7600` |
+| `voice.bind` | `127.0.0.1:7700` (UDP) | reachable interface, e.g. `0.0.0.0:7700` |
+| `gateway.admin_bind` | `127.0.0.1:7601` (HTTP) | explicitly keep `127.0.0.1:7601` |
 
-- Docker 24+
-- Docker Compose v2
+Use absolute storage paths with the unit's strict filesystem sandbox. Its
+dedicated `vnox-server` account can persist writes only in `/var/lib/vnox-server`.
+Open TCP 7600 and UDP 7700 in host/provider firewalls and forward them through
+NAT if needed. Set `node.address` to the address clients can reach. Do not expose
+admin HTTP; omitting `admin_bind` defaults to all interfaces on TCP 7601.
 
-### docker-compose.yml
+Configure `[gateway.central_account]` with the issuer UUID and Ed25519 public
+key supplied by a trusted Central operator. Missing trust rejects every client
+admission, even with healthy listeners. A directory listing does not establish
+issuer trust. Clients need valid Central account/device proofs.
 
-```yaml
-version: "3.9"
+TLS 1.3 is mandatory. The default self-signed certificate is backed by
+`server_identity.json` in the data directory; publish `tls/fingerprint.txt` over a
+trusted channel. For CA certificates configure both `gateway.tls_cert_path` and
+`gateway.tls_key_path`, readable by the service account in protected `/etc/vnox/tls`
+paths. See the installation guide for modes and renewal. TCP proxies must pass
+TLS through; this listener cannot use an HTTP reverse proxy's TLS termination.
 
-services:
-  gateway:
-    # Build locally until ghcr.io/vnox images are published:
-    # build: { context: ../.., dockerfile: docker/gateway.Dockerfile }
-    image: ghcr.io/vnox/gateway:latest
-    restart: unless-stopped
-    ports:
-      - "7600:7600"         # TCP — client connections
-    volumes:
-      - ./config.toml:/etc/vnox/config.toml:ro
-      - vnox-data:/var/lib/vnox
-    environment:
-      - VNOX_LOG=info
+## Foreground and Nix alternatives
 
-  voice-node:
-    image: ghcr.io/vnox/voice-node:latest
-    restart: unless-stopped
-    ports:
-      - "7700:7700/udp"     # UDP — voice packets
-    volumes:
-      - ./config.toml:/etc/vnox/config.toml:ro
-    environment:
-      - VNOX_LOG=info
+After adjusting a copy of the example config:
 
-volumes:
-  vnox-data:
+```sh
+./vnox-serverd --config /absolute/path/config.toml
 ```
 
-### Start
+The daemon accepts `--config` (default `/etc/vnox/config.toml`); it currently has
+no `--help`, `--version` or `--check` mode. For development see
+[dev/README.md](../../dev/README.md).
 
-```bash
-docker compose up -d
-docker compose logs -f
+From a source checkout:
+
+```sh
+nix build --no-write-lock-file .#vnox-server
+./result/bin/vnox-serverd --config /absolute/path/config.toml
 ```
 
-### Verify
-
-```bash
-# Phase 1: no /health endpoint yet. Check TCP instead:
-nc -zv localhost 7600
-
-# Or watch gateway logs after start:
-# VNOX_LOG=info cargo run -p vnox-gateway -- --config dev/config.toml
-```
-
-When an HTTP health endpoint ships (Phase 2), it may look like:
-
-```bash
-curl http://localhost:7600/health
-# {"status":"ok","version":"LNEx v1","node":"your-node-name"}
-```
-
----
-
-## Option B - systemd (bare binary)
-
-For servers where Docker is not available or not desired.
-
-### Download
-
-```bash
-# Replace VERSION with the latest release tag
-VERSION=0.1.0
-curl -L https://github.com/vnox/vnox/releases/download/v${VERSION}/vnox-linux-x86_64.tar.gz \
-  | tar xz -C /usr/local/bin/
-```
-
-Binaries installed:
-- `/usr/local/bin/vnox-gateway`
-- `/usr/local/bin/vnox-voice-node`
-
-### Config
-
-```bash
-mkdir -p /etc/vnox /var/lib/vnox
-cp config.example.toml /etc/vnox/config.toml
-$EDITOR /etc/vnox/config.toml
-```
-
-### systemd units
-
-`/etc/systemd/system/vnox-gateway.service`:
-
-```ini
-[Unit]
-Description=VNOX Gateway
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/vnox-gateway --config /etc/vnox/config.toml
-Restart=on-failure
-RestartSec=5s
-User=vnox
-Group=vnox
-StateDirectory=vnox
-RuntimeDirectory=vnox
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`/etc/systemd/system/vnox-voice-node.service`:
-
-```ini
-[Unit]
-Description=VNOX Voice Node
-After=network.target vnox-gateway.service
-
-[Service]
-ExecStart=/usr/local/bin/vnox-voice-node --config /etc/vnox/config.toml
-Restart=on-failure
-RestartSec=5s
-User=vnox
-Group=vnox
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### Enable and start
-
-```bash
-# Create service user
-useradd -r -s /sbin/nologin vnox
-
-# Enable services
-systemctl daemon-reload
-systemctl enable --now vnox-gateway vnox-voice-node
-
-# Check status
-systemctl status vnox-gateway
-systemctl status vnox-voice-node
-```
-
----
-
-## Option C - bare binary (dev / test)
-
-For local development and testing without systemd, see [dev/README.md](../../dev/README.md).
-
-```bash
-# Terminal 1 - gateway
-cargo run -p vnox-gateway -- --config dev/config.toml
-
-# Terminal 2 - voice node
-cargo run -p vnox-voice-node -- --config dev/config.toml
-```
-
----
-
-## Minimal config.toml
-
-The minimum required configuration to get a node running:
-
-```toml
-[node]
-name    = "my-node"           # displayed to clients
-address = "my-node.example.com"  # public address (domain or IP)
-
-[gateway]
-bind = "0.0.0.0:7600"
-
-[voice]
-bind = "0.0.0.0:7700"
-
-[identity]
-# Generated on first start if not present
-# keypair_path = "/var/lib/vnox/node.key"
-```
-
-See [configuration.md](configuration.md) for the full reference.
-
----
-
-## Firewall
-
-Open the following ports:
-
-```bash
-# TCP — client connections
-ufw allow 7600/tcp
-
-# UDP — voice packets
-ufw allow 7700/udp
-```
-
-If running behind a reverse proxy (nginx / caddy), only expose port 443 externally
-and proxy to 7600 internally. UDP 7700 must be directly accessible.
-
----
+The `vnox-server` flake package contains serverd, gateway and voice-node, excluding
+Hub. For NixOS service integration use a declarative unit referencing the store
+binary and the same paths/hardening; the supplied unit uses `/usr/local/bin`.
 
 ## First connection test
 
-1. Download the VNOX client
-2. Open VNOX → Add node → enter your server address
-3. The client will generate an identity on first launch
-4. Connect — you should see your node's channels
+```sh
+sudo systemctl status vnox-serverd
+curl --fail http://127.0.0.1:7601/health
+sudo journalctl -u vnox-serverd -f
+```
 
-If connection fails, check:
-- gateway is running: `systemctl status vnox-gateway`
-- port 7600 is open: `nc -zv your-server 7600`
-- logs: `journalctl -u vnox-gateway -f`
+Connect an authenticated client from another host, verify the TLS fingerprint or
+CA trust, then test chat and voice. Admin health alone does not validate client
+admission, TLS trust or voice. See [operations](operations.md) for logs and backups.

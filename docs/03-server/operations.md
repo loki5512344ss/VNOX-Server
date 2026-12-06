@@ -1,218 +1,109 @@
 # Operations
 
-## Health check
+These commands assume the [community server installation](../../deploy/server/README.md):
+`vnox-serverd`, service account `vnox-server`, config `/etc/vnox/config.toml` and
+state `/var/lib/vnox-server`. Central Hub has a
+[separate unit and backup procedure](../../deploy/central/README.md).
 
-```bash
-curl http://localhost:7600/health
+## Health and metrics
+
+The admin HTTP listener in the distributed config is **`127.0.0.1:7601`**:
+
+```sh
+curl --fail http://127.0.0.1:7601/health
+curl --fail http://127.0.0.1:7601/version
+curl --fail http://127.0.0.1:7601/metrics
+sudo systemctl status vnox-serverd
+ss -lntup
 ```
 
-```json
-{
-  "status": "ok",
-  "version": "LNEx v1",
-  "node": "my-node",
-  "uptime_seconds": 86400,
-  "connections": 12,
-  "voice_sessions": 4
-}
-```
-
----
-
-## Logs
-
-### View live logs
-
-```bash
-# systemd
-journalctl -u vnox-gateway -f
-journalctl -u vnox-voice-node -f
-
-# Docker
-docker compose logs -f gateway
-docker compose logs -f voice-node
-```
-
-### Log levels
-
-Set in `config.toml` under `[logging] level` or via `VNOX_LOGGING_LEVEL`:
-
-```
-error   — only errors
-warn    — errors + warnings
-info    — normal operation (default)
-debug   — detailed internal events
-trace   — everything including packet events (very verbose)
-```
-
-For production: `info`.
-For debugging a specific issue: `debug`.
-Never run `trace` in production — it logs packet contents.
-
-### Useful log patterns
-
-```bash
-# Auth failures
-journalctl -u vnox-gateway | grep "AUTH_FAILED"
-
-# New connections
-journalctl -u vnox-gateway | grep "SESSION"
-
-# Voice node errors
-journalctl -u vnox-voice-node | grep "ERROR"
-
-# Rate limit events
-journalctl -u vnox-gateway | grep "RATE_LIMITED"
-```
-
----
-
-## Metrics (Prometheus)
-
-Enable in `config.toml`:
-
-```toml
-[metrics]
-enabled = true
-bind    = "127.0.0.1:9090"
-path    = "/metrics"
-```
-
-Available metrics:
-
-```
-vnox_connections_total          # total connections since start
-vnox_connections_active         # current active connections
-vnox_auth_success_total         # successful authentications
-vnox_auth_failure_total         # failed authentications
-vnox_messages_total             # text messages delivered
-vnox_voice_sessions_active      # current voice sessions
-vnox_voice_packets_total        # voice packets relayed
-vnox_voice_packet_loss_ratio    # packet loss (rolling average)
-vnox_federation_links_active    # active federation connections (Phase 3)
-vnox_gateway_latency_ms         # gateway processing latency histogram
-```
-
-Scrape config for `prometheus.yml`:
+`/metrics` exposes Prometheus text. Scrape it locally, for example:
 
 ```yaml
 scrape_configs:
   - job_name: vnox
     static_configs:
-      - targets: ['localhost:9090']
+      - targets: ['127.0.0.1:7601']
     scrape_interval: 15s
 ```
 
----
+Set `gateway.admin_bind = "127.0.0.1:7601"` explicitly; its omitted default is
+`0.0.0.0:7601`. These endpoints are not a public management interface. TCP 7600
+is the TLS client listener, not HTTP. Health does not prove Central admission or
+voice delivery; also test an authenticated client and voice from a remote host.
 
-## Backup
+## Logs
 
-### What to back up
-
-| Path | Contents | Priority |
-|------|----------|---------|
-| `/var/lib/vnox/node.key` | Node identity keypair | **Critical** |
-| `/var/lib/vnox/vnox.db` | Message history, user records | High |
-| `/etc/vnox/config.toml` | Node configuration | Medium |
-
-Losing `node.key` means the node loses its federated identity.
-Other nodes that trusted this node's pubkey will not recognize the replacement.
-
-### Backup node.key
-
-```bash
-# Copy to secure location
-cp /var/lib/vnox/node.key /backup/vnox-node-$(date +%Y%m%d).key
-chmod 600 /backup/vnox-node-*.key
+```sh
+sudo journalctl -u vnox-serverd -f
+sudo journalctl -u vnox-serverd --since today --no-pager
 ```
 
-Store this file encrypted, offline, and in multiple locations.
+The daemon uses `VNOX_LOG` (`info` in the unit), not a `[logging]` TOML section.
+For temporary debug output, use `systemctl edit vnox-serverd`:
 
-### Backup SQLite database
-
-```bash
-# While gateway is running — SQLite WAL-safe copy
-sqlite3 /var/lib/vnox/vnox.db ".backup /backup/vnox-$(date +%Y%m%d).db"
-
-# Or stop gateway first for a simple copy
-systemctl stop vnox-gateway
-cp /var/lib/vnox/vnox.db /backup/vnox-$(date +%Y%m%d).db
-systemctl start vnox-gateway
+```ini
+[Service]
+Environment=VNOX_LOG=debug
 ```
 
-### Restore
+Then run `sudo systemctl daemon-reload` and `sudo systemctl restart vnox-serverd`.
+Return to `info` afterwards; restrict log access and redact credentials and
+personal data before sharing. Configure journal retention for the host's disk budget.
 
-```bash
-systemctl stop vnox-gateway vnox-voice-node
+## Backup and restore
 
-cp /backup/vnox-node-20260101.key /var/lib/vnox/node.key
-cp /backup/vnox-20260101.db       /var/lib/vnox/vnox.db
+| Path | Contents |
+|---|---|
+| `/var/lib/vnox-server/server_identity.json` | Stable Ed25519 server identity; critical to preserve |
+| `/var/lib/vnox-server/tls/` | Self-signed certificate and public SPKI fingerprint |
+| `/var/lib/vnox-server/vnox.db` and SQLite sidecars | Chat, accounts and server state |
+| `/etc/vnox/` | Config, Central trust settings and any configured CA private key/certificate |
 
-chown vnox:vnox /var/lib/vnox/node.key /var/lib/vnox/vnox.db
-chmod 600 /var/lib/vnox/node.key
+Use the [paired stopped-service backup and restore procedure](../../deploy/server/README.md#6-consistent-backup-and-restore)
+to copy the complete state and configuration together while the daemon is
+stopped. Retain SQLite `-wal`/`-shm` sidecars if present. Never copy only the live
+database file: committed data may still reside in WAL. For a live database-only
+snapshot use SQLite's backup API (`sqlite3 ... ".backup ..."`) to a private
+destination; pair it with identity/TLS/config backups.
 
-systemctl start vnox-gateway vnox-voice-node
-```
+Restore into an empty state directory with the daemon stopped, preserve the
+current state separately first, and never mix old database files with newer WAL
+files. Restore the `vnox-server` ownership, private state modes and protected
+root-owned config/key modes before starting. Verify the identity/fingerprint,
+health, chat and voice after restoration. Keep encrypted off-host copies and
+test restoration in isolation.
 
----
+## Binary upgrades
 
-## Upgrades
+Download the new release into a fresh directory; verify the external archive
+SHA256 and then the extracted internal `SHA256SUMS`. Read release notes, take a
+paired backup and retain the installed binary. Stop `vnox-serverd`, install the
+verified new binary at `/usr/local/bin/vnox-serverd`, and restart it. See the
+[exact update commands](../../deploy/server/README.md#5-logs-and-binary-updates).
 
-### Check current version
+Keep config and state across updates. Reinstall a changed unit only after review,
+then run `daemon-reload`. Check status, journal, admin health and a real client
+connection after restarting. The current daemon does not implement `--check`,
+`--version` or `--help`; record the release version and binary checksum yourself.
+Migration compatibility determines whether a binary-only rollback is safe.
 
-```bash
-vnox-gateway --version
-# VNOX Gateway 0.2.0 (LNEx v1)
-```
+## Security and troubleshooting
 
-### Docker upgrade
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-### systemd upgrade
-
-```bash
-# Download new binary
-VERSION=0.2.0
-curl -L https://github.com/vnox/vnox/releases/download/v${VERSION}/vnox-linux-x86_64.tar.gz \
-  | tar xz -C /tmp/vnox-upgrade/
-
-# Validate config against new binary
-/tmp/vnox-upgrade/vnox-gateway --config /etc/vnox/config.toml --check
-
-# Replace binaries
-systemctl stop vnox-gateway vnox-voice-node
-cp /tmp/vnox-upgrade/vnox-gateway     /usr/local/bin/
-cp /tmp/vnox-upgrade/vnox-voice-node  /usr/local/bin/
-systemctl start vnox-gateway vnox-voice-node
-```
-
-### LNEx protocol upgrades
-
-When a new LNEx version is released:
-
-- old clients can still connect if the gateway supports multiple versions
-- the gateway advertises supported versions in `HELLO`
-- both sides negotiate the highest mutually supported version
-- a grace period is announced before old versions are dropped
-
-Breaking changes in LNEx are rare and will be documented in the changelog
-with a migration guide.
-
----
-
-## Security hardening checklist
-
-- [ ] Gateway runs as unprivileged user (`vnox`, not root)
-- [ ] `node.key` is `chmod 600`, owned by `vnox`
-- [ ] Metrics endpoint is not exposed publicly (bound to `127.0.0.1`)
-- [ ] Firewall: only TCP 7600 and UDP 7700 are open externally
-- [ ] Log retention policy configured (rotate logs, don't fill disk)
-- [ ] `node.key` backup exists and is stored securely
-- [ ] `VNOX_LOGGING_LEVEL` is `info` or `warn` in production (not `trace`)
-- [ ] `[gateway.rate_limits]` are configured appropriately for your user base
-- [ ] TLS: either a CA certificate (`tls_cert_path`/`tls_key_path`) or the self-signed fingerprint (`data_dir/tls/fingerprint.txt`) is published to users; no TLS-terminating proxy in front of TCP 7600
-- [ ] Federation disabled if not needed (`[federation] enabled = false`)
+- Keep gateway TCP 7600 and voice UDP 7700 reachable on the intended interface;
+  the distributed example binds both to loopback. Keep admin TCP 7601 private.
+- Run as `vnox-server` with the supplied unit's filesystem hardening. Store all
+  writable state under `/var/lib/vnox-server`; home and private temporary paths
+  are unsuitable for config/keys.
+- Keep `/etc/vnox/config.toml` and CA private keys readable by the service group
+  only (`root:vnox-server`, `0640`, parent directories `0750`). Install renewed
+  CA material outside the sandbox and restart to load it.
+- Preserve `server_identity.json` and verify/publish `tls/fingerprint.txt` through
+  a trusted channel. Do not silently replace an identity after a startup failure.
+- Configure the correct trusted Central issuer UUID/public key under
+  `gateway.central_account`. Missing trust rejects all clients; public directory
+  membership is not admission trust. Node admin IDs must be Central account UUIDs.
+- Use the combined daemon for voice: separate gateway/relay processes do not yet
+  exchange credentials. Open UDP separately from TCP and verify NAT/firewall paths.
+- Keep private server mode unless deliberately testing future federation work;
+  a config flag alone does not establish federation support.

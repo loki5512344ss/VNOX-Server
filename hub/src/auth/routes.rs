@@ -11,7 +11,6 @@ use axum::{
     routing::{get, post, put},
 };
 use cookie::{Cookie, SameSite};
-use oauth2::{CsrfToken, PkceCodeChallenge};
 use serde::Deserialize;
 use serde_json::json;
 mod avatar;
@@ -169,16 +168,16 @@ async fn start(State(state): State<Arc<HubState>>, headers: HeaderMap) -> Respon
     if !allowed(auth, &headers) {
         return failure(StatusCode::TOO_MANY_REQUESTS, "try_later");
     }
-    let csrf = CsrfToken::new_random();
+    let csrf = store::token();
     let browser = store::token();
-    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    if store::create_attempt(&auth.pool, csrf.secret(), &browser, verifier.secret())
+    let (challenge, verifier) = super::provider::new_pkce();
+    if store::create_attempt(&auth.pool, &csrf, &browser, &verifier)
         .await
         .is_err()
     {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     }
-    let mut response = Redirect::to(provider.authorize(csrf, challenge).as_str()).into_response();
+    let mut response = Redirect::to(provider.authorize(&csrf, &challenge).as_str()).into_response();
     if set_cookie(&mut response, BROWSER, browser, store::LOGIN_TTL).is_err() {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "try_later");
     }

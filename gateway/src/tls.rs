@@ -227,6 +227,10 @@ pub fn publish_fingerprint(data_dir: &Path, fingerprint: &[u8; 32]) -> Result<()
 
 /// Server config: TLS 1.3 only with the required ALPN.
 pub fn server_config(material: TlsMaterial) -> Result<Arc<rustls::ServerConfig>> {
+    #[allow(
+        deprecated,
+        reason = "retain the configured ring backend; PQ migration is separate"
+    )]
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
