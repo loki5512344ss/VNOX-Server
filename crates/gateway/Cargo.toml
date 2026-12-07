@@ -1,0 +1,57 @@
+[package]
+name        = "vnox-gateway"
+description = "VNOX gateway — auth, channels, sessions, permissions"
+version.workspace    = true
+edition.workspace    = true
+rust-version.workspace = true
+license.workspace    = true
+authors.workspace    = true
+repository.workspace = true
+
+[lib]
+name = "vnox_gateway"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vnox-gateway"
+path = "src/main.rs"
+
+[dependencies]
+vnox-proto = { path = "../proto" }
+vnox-storage = { path = "../storage" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
+tokio.workspace              = true
+serde.workspace              = true
+serde_json.workspace         = true
+ed25519-dalek.workspace      = true
+chacha20poly1305.workspace   = true
+sha2.workspace               = true
+rand.workspace               = true
+tracing.workspace            = true
+tracing-subscriber.workspace = true
+anyhow.workspace             = true
+toml.workspace               = true
+uuid.workspace               = true
+hex.workspace                = true
+
+axum = "0.8.9"
+sqlx     = { version = "0.9.1", features = ["sqlite", "postgres", "runtime-tokio", "tls-rustls"] }
+bitflags = "2.13.2"
+prost = "0.14.6"
+
+# TLS 1.3 support
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "logging", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+rcgen = "0.14.11"
+
+subtle.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+url = "2.5.9"
+
+[dev-dependencies]
+# Test clients: a TLS 1.2 only client needs the `tls12` feature of rustls.
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+
+[lints]
+workspace = true

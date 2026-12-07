@@ -33,7 +33,7 @@
           pname = "vnox-server";
           inherit version;
 
-          # Git tracks only the sources; the build reads ../protocol/lnex.proto.
+          # crates/proto/build.rs compiles the shared protocol/lnex.proto schema.
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
 

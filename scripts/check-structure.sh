@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Source guardrails. Thresholds: VNOX_MAX_FILE_LINES=300,
-# VNOX_MAX_FILES_PER_DIR=4. VNOX_STRUCTURE_MODE=warn (default) or error.
+# VNOX_MAX_FILES_PER_DIR=4. VNOX_STRUCTURE_MODE=error (default) or warn.
 # Optional first argument selects a fixture/source root; otherwise use this repo.
 # Requires Bash 4+, find, sort, awk and Perl (multiline source checks).
 set -euo pipefail
 
 MAX="${VNOX_MAX_FILE_LINES:-300}"
 MAX_FILES="${VNOX_MAX_FILES_PER_DIR:-4}"
-MODE="${VNOX_STRUCTURE_MODE:-warn}"
+MODE="${VNOX_STRUCTURE_MODE:-error}"
 if [[ $MODE != warn && $MODE != error ]]; then
     echo 'invalid VNOX_STRUCTURE_MODE: expected warn or error' >&2
     exit 1
@@ -27,7 +27,7 @@ declare -A counts=([lines]=0 [files]=0 [inline_tests]=0 [allow_reason]=0 [todo_l
 declare -A directories=()
 
 annotate() {
-    local rule=$1 file=$2 line=$3 message=$4 location
+    local rule=$1 file=$2 line=$3 message=$4 location severity=warning
     counts[$rule]=$((counts[$rule] + 1))
     # GitHub workflow command property escaping (paths may contain punctuation).
     file=${file//%/%25}
@@ -42,8 +42,9 @@ annotate() {
     message=${message//$'\n'/%0A}
     if [[ $MODE == error ]]; then
         status=1
+        severity=error
     fi
-    printf '::warning %s::[%s] %s\n' "$location" "$rule" "$message"
+    printf '::%s %s::[%s] %s\n' "$severity" "$location" "$rule" "$message"
 }
 
 while IFS= read -r -d '' file; do

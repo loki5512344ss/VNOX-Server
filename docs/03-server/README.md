@@ -14,7 +14,7 @@ is not implemented; standalone voice-node fails closed without credentials.
 
 The optional central account service is `vnox-hub`. It provides browser sign-in,
 profile/handle selection and own-avatar APIs; it does not relay community messages
-or voice. See [Hub setup](../../hub/README.md) and [account API](../../hub/AUTH.md).
+or voice. See [Hub setup](../../crates/hub/README.md) and [account API](../../crates/hub/AUTH.md).
 
 ---
 

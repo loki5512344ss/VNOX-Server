@@ -203,27 +203,23 @@ Details: [docs/02-protocol/README.md](docs/02-protocol/README.md)
 ## Project structure
 
 ```
-gateway/          # TCP gateway (auth, channels, chat, guilds)
-  ├── src/
-  │   ├── proto/      # LNEx protocol: packets, crypto, framing
-  │   ├── net/        # I/O, handshake, session state
-  │   ├── handler/    # Packet handlers (chat, channel, guild, etc.)
-  │   ├── domain/     # Business logic: auth, storage, rate limiting
-  │   ├── admin/      # HTTP admin server (health, metrics)
-  │   └── bootstrap/  # Startup, config, server identity
-  └── Cargo.toml
-
-voice-node/       # UDP voice relay
-  ├── src/
-  │   ├── jitter/    # Jitter buffer (adaptive + fixed modes)
-  │   ├── relay.rs   # Per-channel relay, member tracking
-  │   └── runner.rs  # UDP listener loop
-  └── Cargo.toml
-
-serverd/          # Unified server daemon (bundles gateway + voice)
+crates/
+  ├── proto/       # Shared protobuf generation, LNEx types and framing
+  ├── storage/     # SQLite/Postgres repositories and migrations
+  ├── gateway/     # TCP/TLS, dispatch, handlers, domain and services
+  ├── hub/         # HTTP accounts, auth, avatars and infrastructure
+  ├── voice-node/  # UDP listener, relay and jitter buffers
+  └── serverd/     # Unified daemon (gateway + voice)
+protocol/         # Unchanged wire schemas, compiled by crates/proto/build.rs
 docs/             # Documentation
 dev/              # Local development config
+scripts/          # Structure guard (300 lines/file, 4 source files/directory)
 ```
+
+Each crate keeps its tests under `tests/`. Production modules may reference
+private unit tests through `#[cfg(test)]` and `#[path]` declarations. Run
+`bash scripts/check-structure.sh` to enforce the structure rules locally;
+the default mode and CI both fail on violations.
 
 ---
 

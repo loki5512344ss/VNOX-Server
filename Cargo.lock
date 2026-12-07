@@ -2821,7 +2821,6 @@ dependencies = [
  "hmac",
  "image",
  "prost",
- "prost-build",
  "rand",
  "rcgen",
  "reqwest",
@@ -2838,6 +2837,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vnox-proto",
+ "vnox-storage",
 ]
 
 [[package]]
@@ -2871,6 +2872,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnox-proto"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "prost-build",
+]
+
+[[package]]
 name = "vnox-serverd"
 version = "0.1.0"
 dependencies = [
@@ -2884,6 +2893,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnox-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "prost",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+ "vnox-proto",
+]
+
+[[package]]
 name = "vnox-voice-node"
 version = "0.1.0"
 dependencies = [
@@ -2891,13 +2915,13 @@ dependencies = [
  "chacha20poly1305",
  "hex",
  "prost",
- "prost-build",
  "serde",
  "serde_json",
  "tokio",
  "toml",
  "tracing",
  "tracing-subscriber",
+ "vnox-proto",
 ]
 
 [[package]]

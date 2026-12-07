@@ -47,9 +47,9 @@ jobs:
       - name: structure guard fixtures
         run: bash tests/check-structure.sh
 
-      - name: structure (warn; set VNOX_STRUCTURE_MODE=error to enforce)
+      - name: structure
         env:
-          VNOX_STRUCTURE_MODE: warn
+          VNOX_STRUCTURE_MODE: error
         run: bash scripts/check-structure.sh
 
       - name: cargo clippy

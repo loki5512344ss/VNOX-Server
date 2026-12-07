@@ -36,9 +36,10 @@ for lines in 300 301; do
     if [[ $lines == 300 ]]; then
         check line_boundary 0 'lines=0 '
     else
-        check default_warn 0 '::warning file=src/long.rs'
-        check error_mode 1 '::warning file=src/long.rs' VNOX_STRUCTURE_MODE=error
-        check line_counter 0 'lines=1 '
+        check default_error 1 '::error file=src/long.rs'
+        check explicit_warn 0 '::warning file=src/long.rs' VNOX_STRUCTURE_MODE=warn
+        check error_mode 1 '::error file=src/long.rs' VNOX_STRUCTURE_MODE=error
+        check line_counter 1 'lines=1 '
         check line_threshold_override 0 'lines=0 ' VNOX_MAX_FILE_LINES=301
     fi
 done
@@ -141,7 +142,7 @@ cat > "$FIXTURES/tree/src/main.rs" <<'RS'
 fn main() {}
 RS
 check inner_and_multiline_allow 1 'allow_reason=2 ' VNOX_STRUCTURE_MODE=error
-check attribute_line_annotation 0 '::warning file=src/main.rs,line=2::'
+check attribute_line_annotation 1 '::error file=src/main.rs,line=2::'
 reset_tree
 cat > "$FIXTURES/tree/src/main.rs" <<'RS'
 #![allow(dead_code, reason = "fixture")]
@@ -200,7 +201,7 @@ check protocol_has_no_line_limit 0 'lines=0 ' VNOX_MAX_FILE_LINES=1
 
 reset_tree
 printf '#[allow(dead_code)]\n' > "$FIXTURES/tree/src/space,colon:name.rs"
-check escaped_annotation_path 1 '::warning file=src/space%2Ccolon%3Aname.rs,line=1::' VNOX_STRUCTURE_MODE=error
+check escaped_annotation_path 1 '::error file=src/space%2Ccolon%3Aname.rs,line=1::' VNOX_STRUCTURE_MODE=error
 
 printf 'Fixture tests: %s passed; %s failed\n' "$passed" "$failed"
 [[ $failed == 0 ]]

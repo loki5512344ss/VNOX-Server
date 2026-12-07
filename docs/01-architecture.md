@@ -174,14 +174,16 @@ without changing the wire framing (header stays identical).
 ## File structure
 
 ```
-vnox/
-├── client/          # Desktop client (Rust + Slint)
-├── gateway/         # TCP gateway (Rust + Tokio)
-├── voice-node/      # UDP voice relay (Rust)
-├── federation/      # Federation layer (Phase 3)
+VNOX-Server/
+├── crates/
+│   ├── proto/       # Shared LNEx types, generation and framing
+│   ├── storage/     # SQLite/Postgres repositories
+│   ├── gateway/     # TCP/TLS gateway
+│   ├── hub/         # Central HTTP account service
+│   ├── voice-node/  # UDP voice relay
+│   └── serverd/     # Combined gateway and voice daemon
 ├── protocol/        # LNEx .proto schemas + spec
-├── plugins/         # Plugin runtime + example plugins
-├── sdk/             # Client SDK
+├── plugins/         # Plugin examples
 └── docs/            # This documentation
 ```
 
@@ -191,54 +193,47 @@ vnox/
 
 ### Rules
 
-- **≤ 200 lines per file.** If a file grows past that, split it.
-- **≤ 6 files per directory.** If a directory has more, introduce a subdirectory.
+- **≤ 300 lines per Rust file, including tests.** Split by responsibility.
+- **≤ 4 source files per directory.** Introduce thematic subdirectories.
+- Tests live under each crate's `tests/`; production files contain only
+  conditional `#[path]` declarations for private unit tests.
+- `allow` attributes require `reason`; production code must not use `unwrap()`.
+- `bash scripts/check-structure.sh` enforces structure locally and in CI.
 - **KISS / DRY / SOLID.** One file = one clear responsibility.
 - Subdirectory always has a `mod.rs` that re-exports the public surface.
   Internal files are `pub(super)` or `pub(crate)` — never `pub` unless
   they are part of the module's public API.
 
-### gateway/src
+### crates/gateway/src
 
 ```
-gateway/src/
-├── main.rs              # startup: config, storage, TCP listener, spawn tasks
-├── domain/              # pure business logic, no I/O
-│   ├── mod.rs
-│   ├── auth.rs          # Ed25519 verify, challenge generation
-│   ├── channels.rs      # ChannelStore: join/leave/members
-│   ├── config.rs        # Config structs + load()
-│   ├── session.rs       # SessionStore: create/get/remove
-│   └── storage.rs       # SQLite via sqlx: messages, users, bans
-├── net/                 # network I/O
-│   ├── mod.rs
-│   ├── handshake.rs     # HELLO → AUTH → SESSION exchange
-│   ├── io.rs            # send_packet / read_packet / send_error
-│   └── state.rs         # State (shared Arc clone) + BroadcastMsg
-├── proto/               # wire protocol
-│   ├── mod.rs           # re-exports everything
-│   ├── packet.rs        # PacketId, ErrorCode, PacketHeader
-│   ├── payloads.rs      # all JSON payload structs
-│   └── framing.rs       # encode_packet, to_payload
-└── handler/             # per-connection request handling
-    ├── mod.rs           # run_session loop + dispatch + deliver
-    ├── channel.rs       # JOIN_CHANNEL / LEAVE_CHANNEL / broadcast_leave
-    └── chat.rs          # CHAT_MESSAGE persist + broadcast
+crates/gateway/src/
+├── lib.rs               # public modules and startup
+├── main.rs              # process entry point
+├── bootstrap/           # configuration and server identity
+├── domain/              # auth, sessions, channels and repository compatibility API
+├── dispatch/            # session loop, packet routing and delivery
+├── handler/             # thematic channel, guild, content and social handlers
+├── net/                 # TLS listener, framing, handshake and connection state
+└── proto/               # compatibility re-exports from vnox-proto
 ```
 
-**Dependency direction:** `main` → `net` → `domain` + `proto`.
-`handler` → `net` + `domain` + `proto`. No cycles.
+**Crate dependencies:** `serverd` → `gateway` + `voice-node`;
+`gateway` → `storage` + `proto`; `voice-node` → `proto`;
+`storage` → `proto`. Hub remains independent of gateway.
 
-### voice-node/src
+### crates/voice-node/src
 
 ```
-voice-node/src/
-├── main.rs              # config, UdpSocket::bind, recv loop
-├── relay.rs             # relay_packet, add_member, remove_member
-└── jitter.rs            # JitterBuffer (reorder by voice_seq)
+crates/voice-node/src/
+├── lib.rs               # public API and voice header
+├── main.rs              # process entry point
+├── runner.rs            # UDP listener loop
+├── relay/               # per-channel relay, members and secure packets
+└── jitter/              # adaptive and fixed buffers
 ```
 
-Small crate — no subdirectories needed yet.
+Private unit tests are declared through `#[path]` into `tests/unit/`.
 
 ### client/src
 
@@ -282,19 +277,19 @@ client/src/
    - UI rendering → `ui/`
    - audio → `audio/`
 3. Create a new file in the right subdirectory.
-4. If the subdirectory now has > 6 files, split into a deeper level.
+4. If the subdirectory now has > 4 source files, split into a deeper level.
 5. Re-export from `mod.rs` only what callers actually need.
-6. Keep the file under 200 lines. If it grows, extract a helper module.
-7. Run `cargo check` before committing.
+6. Keep the file at most 300 lines. If it grows, extract a focused module.
+7. Run the structure guard, formatting, Clippy and workspace tests.
 
 ### What goes where — quick reference
 
 | Thing | File |
 |-------|------|
-| New packet type | `gateway/src/proto/payloads.rs` + `client/src/net/wire.rs` |
-| New gateway handler | `gateway/src/handler/` (new file if > 200 lines) |
-| New domain rule (ban, rate limit…) | `gateway/src/domain/` |
+| New packet type | Document the change, then update `protocol/lnex.proto` and regenerate through `crates/proto` |
+| New gateway handler | `crates/gateway/src/handler/` |
+| New domain rule (ban, rate limit…) | `crates/gateway/src/domain/` |
 | New UI panel | `client/src/ui/` (new file) |
 | New audio processing step | `client/src/audio/` (new file) |
-| Config field | `gateway/src/domain/config.rs` |
-| DB schema change | `gateway/src/domain/storage.rs` → `migrate()` |
+| Config field | `crates/gateway/src/bootstrap/config.rs` |
+| DB schema change | `crates/storage/src/domain/storage/`; Hub migrations stay under `crates/hub/migrations/` |

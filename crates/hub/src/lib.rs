@@ -1,0 +1,12 @@
+pub mod auth;
+pub mod avatar;
+#[path = "infra/config.rs"]
+pub mod config;
+#[path = "infra/database.rs"]
+pub mod database;
+#[path = "infra/identity.rs"]
+pub mod identity;
+#[path = "infra/mail/mod.rs"]
+pub mod mail;
+#[path = "http/web.rs"]
+pub mod web;
