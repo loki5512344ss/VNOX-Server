@@ -64,5 +64,5 @@ Self-hosted realtime voice and chat on a custom low-latency protocol. Decentrali
 ⚠️ **Security Warning**: Traffic in v0.1.x is unencrypted plaintext. Do not use in production.
 
 ## License
-- **Code**: GPL-3.0
+- **Code**: LGPL-3.0-or-later
 - **Protocol**: CC0 (Public Domain)

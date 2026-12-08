@@ -4,7 +4,7 @@
 
 ## License
 
-VNOX is licensed under **GPL-3.0**. See `../LICENSE.md` for the full text and
+VNOX is licensed under **LGPL-3.0**. See `../LICENSE.md` for the full text and
 what this means for plugins and protocol implementations.
 
 The LNEx protocol specification is additionally licensed under **CC0** (public domain) —

@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (breaking): LNEx v4 Central admission
+
+- The current control protocol is LNEx v4 over TLS 1.3 with ALPN `vnox-lnex/4`; HELLO and AUTH signatures bind to the TLS exporter. AUTH now requires a short-lived Central account proof bound to the device public key, including on private nodes. v3 clients are not compatible.
+- The gateway validates the configured Central issuer, proof audience, key, subject and lifetime before creating a session. SESSION advertises current post-login feature flags.
+- The deployed protocol is checked as `v4`; it is not selected by comparing desktop application release versions. The accepted v5 redesign is a plan, not an implemented transport.
+
+### Added: durable LNEx device messaging
+
+- Added the LNEx phase-1 device directory, prekeys, encrypted device delivery queue and opaque encrypted blobs with quota, validation and replay protections.
+- Added account-bound device resolution for Olm direct messages. Refactored gateway replies and broadcasts through typed server messages without changing the wire framing.
+
+### Changed: repository layout and licensing
+
+- Moved server components into independent crates and added repository structure checks; deployment documentation now reflects the standalone server and Central services.
+- License changed to LGPL-3.0-or-later.
+
 ### Added: Hub profile and registration completion
 
 - Authenticated `PUT /v1/account/profile`: choose a case-insensitive unique handle once, edit the display name, and expose `profile_complete` in login/session responses.
