@@ -108,7 +108,6 @@ unchanged; generated enum/string names change only for these new values.
 ## Sections
 
 - [lnex-phase1.md](lnex-phase1.md) — additive v4 device public keys, durable to-device delivery and opaque data contract
-- [lnex-phase1-verification.md](lnex-phase1-verification.md) — final-tree checks, executed coverage and explicit PostgreSQL/cancellation limits
 - [packets.md](packets.md) — packet format, base and voice packets, Protobuf schema
 - [voice-pipeline.md](voice-pipeline.md) — Opus codec, UDP relay, jitter buffer
 - [federation/README.md](federation/README.md) — node discovery, cross-node routing

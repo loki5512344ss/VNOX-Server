@@ -508,5 +508,3 @@ so its unit is compilable; Task 3 enables actual server advertisement only after
 dispatch is installed. No extra Session device field, async_trait, fake Storage,
 inline test bodies or dependency additions.
 
-See [implementation plan](../design/lnex-phase1-plan.md) for the
-independently reviewable storage, integration and final-verification units.
