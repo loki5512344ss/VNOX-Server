@@ -1,4 +1,4 @@
-use super::GatewayConfig;
+use super::{GatewayConfig, parse_config};
 
 fn gateway(extra: &str) -> GatewayConfig {
     toml::from_str(&format!("bind = \"127.0.0.1:0\"\n{extra}")).unwrap()
@@ -52,4 +52,100 @@ fn certificate_and_key_must_be_configured_together() {
     gateway("tls_cert_path = \"c.pem\"\ntls_key_path = \"k.pem\"")
         .validate_tls()
         .unwrap();
+}
+
+#[test]
+fn unknown_config_fields_name_the_field_and_section() {
+    let base = r#"
+        [node]
+        name = "test"
+        address = "127.0.0.1"
+
+        [gateway]
+        bind = "127.0.0.1:7600"
+
+        [voice]
+        bind = "127.0.0.1:7700"
+
+        [storage]
+        data_dir = "./data"
+    "#;
+    let cases = [
+        ("root", format!("root_typo = true\n{base}"), "root_typo"),
+        (
+            "node",
+            with_section_field(base, "node", "node_typo = true"),
+            "node_typo",
+        ),
+        (
+            "gateway",
+            with_section_field(base, "gateway", "gateway_typo = true"),
+            "gateway_typo",
+        ),
+        (
+            "voice",
+            with_section_field(base, "voice", "voice_typo = true"),
+            "voice_typo",
+        ),
+        (
+            "storage",
+            with_section_field(base, "storage", "storage_typo = true"),
+            "storage_typo",
+        ),
+        (
+            "server",
+            format!("{base}\n[server]\nserver_typo = true\n"),
+            "server_typo",
+        ),
+        (
+            "federation",
+            format!("{base}\n[federation]\nenabled = false\nfederation_typo = true\n"),
+            "federation_typo",
+        ),
+        (
+            "gateway",
+            format!(
+                "{base}\n[gateway.central_account]\nissuer = \"issuer\"\n\
+                 public_key = \"key\"\ncentral_typo = true\n"
+            ),
+            "central_typo",
+        ),
+    ];
+
+    for (section, text, field) in cases {
+        let error = parse_config(&text).unwrap_err().to_string();
+        assert!(
+            error.contains(section),
+            "missing section `{section}` in {error}"
+        );
+        assert!(error.contains(field), "missing field `{field}` in {error}");
+    }
+}
+
+#[test]
+fn checked_in_config_examples_parse() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dev_config = std::fs::read_to_string(root.join("dev/config.toml")).unwrap();
+    parse_config(&dev_config).unwrap();
+
+    let dev_readme = std::fs::read_to_string(root.join("dev/README.md")).unwrap();
+    parse_config(toml_block(&dev_readme).unwrap()).unwrap();
+
+    let config_docs =
+        std::fs::read_to_string(root.join("docs/03-server/configuration.md")).unwrap();
+    parse_config(toml_block(&config_docs).unwrap()).unwrap();
+}
+
+fn with_section_field(document: &str, section: &str, field: &str) -> String {
+    let header = format!("[{section}]");
+    let position = document.find(&header).unwrap() + header.len();
+    format!(
+        "{}\n{field}\n{}",
+        &document[..position],
+        document[position..].trim()
+    )
+}
+
+fn toml_block(document: &str) -> Option<&str> {
+    document.split("```toml").nth(1)?.split("```").next()
 }

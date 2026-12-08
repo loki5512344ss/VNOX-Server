@@ -166,24 +166,6 @@ impl super::super::Storage {
         }
     }
 
-    pub async fn use_invite(&self, invite_id: &str) -> Result<()> {
-        match &self.pool {
-            Pool::Sqlite(p) => {
-                sqlx::query("UPDATE invites SET uses=uses+1 WHERE id=?")
-                    .bind(invite_id)
-                    .execute(p)
-                    .await?;
-            }
-            Pool::Postgres(p) => {
-                sqlx::query("UPDATE invites SET uses=uses+1 WHERE id=$1")
-                    .bind(invite_id)
-                    .execute(p)
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
     pub async fn delete_invite(&self, invite_id: &str) -> Result<()> {
         match &self.pool {
             Pool::Sqlite(p) => {

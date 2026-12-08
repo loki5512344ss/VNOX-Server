@@ -119,11 +119,19 @@ pub async fn handle_invite_accept(
         return Ok(());
     }
 
-    state
+    if !state
         .storage
-        .add_guild_member(&inv.guild_id, &sess.user_id)
+        .accept_invite(&inv.id, &inv.guild_id, &sess.user_id)
+        .await?
+    {
+        send_err(
+            outbound,
+            crate::proto::ErrorCode::InvalidPacket,
+            "invite max uses reached",
+        )
         .await?;
-    state.storage.use_invite(&inv.id).await?;
+        return Ok(());
+    }
     state
         .storage
         .append_audit_log(

@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed: server supervision, invite limits, and configuration validation
+
+- `vnox-serverd` now exits unsuccessfully when either service component fails and exits successfully on SIGINT/SIGTERM; invalid admin account IDs are rejected before startup.
+- Invite acceptance now atomically checks and consumes the remaining use while adding the member, preventing concurrent acceptance beyond the configured limit.
+- Gateway configuration loading rejects unknown root and section fields with section context. The standalone voice-node loader also rejects unknown root, node, and voice fields.
+
 ### Changed (breaking): LNEx v4 Central admission
 
 - The current control protocol is LNEx v4 over TLS 1.3 with ALPN `vnox-lnex/4`; HELLO and AUTH signatures bind to the TLS exporter. AUTH now requires a short-lived Central account proof bound to the device public key, including on private nodes. v3 clients are not compatible.

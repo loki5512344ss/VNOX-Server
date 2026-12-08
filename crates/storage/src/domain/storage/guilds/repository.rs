@@ -1,5 +1,7 @@
 #[path = "audit.rs"]
 pub mod audit;
+#[path = "invites.rs"]
+mod invites;
 #[path = "roles.rs"]
 pub mod roles;
 

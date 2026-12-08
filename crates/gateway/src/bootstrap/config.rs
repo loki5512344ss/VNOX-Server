@@ -1,8 +1,9 @@
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::path::PathBuf;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub node: NodeConfig,
     pub gateway: GatewayConfig,
@@ -29,6 +30,7 @@ impl Config {
 }
 
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ServerConfig {
     /// Explicit server mode: "private" or "federated".
     /// Overrides `[federation] enabled` when set.
@@ -52,6 +54,7 @@ impl ServerMode {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FederationConfig {
     pub enabled: bool,
     /// If true, the server runs in private mode (federation disabled, client shows a badge).
@@ -68,12 +71,14 @@ impl FederationConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeConfig {
     pub name: String,
     pub address: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
     /// Operator-selected Central account UUIDs allowed to manage global node channels.
     #[serde(default)]
@@ -167,11 +172,13 @@ impl GatewayConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VoiceConfig {
     pub bind: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StorageConfig {
     pub data_dir: PathBuf,
     pub backend: Option<String>,
@@ -188,10 +195,38 @@ pub fn load() -> Result<Config> {
     let text = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("cannot read config {path}: {e}"))?;
 
-    let config: Config =
-        toml::from_str(&text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+    let config = parse_config(&text)?;
     config.gateway.validate_admin_accounts()?;
     Ok(config)
+}
+
+pub fn parse_config(text: &str) -> Result<Config> {
+    let value: toml::Value =
+        toml::from_str(text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+    let sections = value
+        .as_table()
+        .ok_or_else(|| anyhow::anyhow!("invalid config: root must be a table"))?;
+
+    for (section, value) in sections {
+        match section.as_str() {
+            "node" => validate_section::<NodeConfig>(section, value.clone())?,
+            "gateway" => validate_section::<GatewayConfig>(section, value.clone())?,
+            "voice" => validate_section::<VoiceConfig>(section, value.clone())?,
+            "storage" => validate_section::<StorageConfig>(section, value.clone())?,
+            "server" => validate_section::<ServerConfig>(section, value.clone())?,
+            "federation" => validate_section::<FederationConfig>(section, value.clone())?,
+            _ => anyhow::bail!("unknown field `{section}` in root section"),
+        }
+    }
+
+    toml::from_str(text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))
+}
+
+fn validate_section<T: DeserializeOwned>(section: &str, value: toml::Value) -> Result<()> {
+    value
+        .try_into::<T>()
+        .map(|_| ())
+        .map_err(|error| anyhow::anyhow!("invalid config section `[{section}]`: {error}"))
 }
 #[cfg(test)]
 #[path = "../../tests/unit/domain/domain_config.rs"]
