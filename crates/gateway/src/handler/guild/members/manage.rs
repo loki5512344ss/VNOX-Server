@@ -1,21 +1,16 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::{permissions::Permissions, session},
-    net::{io, state::State},
-    proto::{
-        GuildMemberJoinPayload, GuildMemberKickPayload, GuildMemberLeavePayload, PacketId,
-        to_payload,
-    },
+    net::state::State,
+    proto::{GuildMemberJoinPayload, GuildMemberKickPayload, GuildMemberLeavePayload},
 };
 
 use super::send_err;
 
 pub async fn handle_guild_member_join(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -35,8 +30,7 @@ pub async fn handle_guild_member_join(
     {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "a valid invitation is required",
         )
@@ -59,33 +53,28 @@ pub async fn handle_guild_member_join(
         .unwrap_or_else(|| "#ffffff".into());
 
     drop(guard);
-    io::send_frame(
-        stream,
-        PacketId::GuildMemberJoin,
-        seq,
-        &to_payload(&crate::proto::GuildMemberJoinPayload {
-            guild_id: req.guild_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildMemberJoin(
+            crate::proto::GuildMemberJoinPayload {
+                guild_id: req.guild_id.clone(),
+            },
+        ))
+        .await?;
 
-    io::send_frame(
-        stream,
-        PacketId::UserRoleUpdate,
-        seq,
-        &to_payload(&crate::proto::UserRoleUpdatePayload {
-            user_id: sess.user_id.clone(),
-            guild_id: req.guild_id.clone(),
-            color,
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::UserRoleUpdate(
+            crate::proto::UserRoleUpdatePayload {
+                user_id: sess.user_id.clone(),
+                guild_id: req.guild_id.clone(),
+                color,
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_guild_member_leave(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -109,8 +98,7 @@ pub async fn handle_guild_member_leave(
     if target != sess.user_id || owner {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "only a non-owner may leave their own membership",
         )
@@ -123,22 +111,19 @@ pub async fn handle_guild_member_leave(
         .await?;
     crate::handler::channel::revoke_guild_access(state, &req.guild_id, Some(&target)).await;
     drop(guard);
-    io::send_frame(
-        stream,
-        PacketId::GuildMemberLeave,
-        seq,
-        &to_payload(&GuildMemberLeavePayload {
-            guild_id: req.guild_id.clone(),
-            user_id: target,
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildMemberLeave(
+            GuildMemberLeavePayload {
+                guild_id: req.guild_id.clone(),
+                user_id: target,
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_guild_member_kick(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -159,8 +144,7 @@ pub async fn handle_guild_member_kick(
     {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing KICK_MEMBERS permission",
         )
@@ -176,8 +160,7 @@ pub async fn handle_guild_member_kick(
     {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "guild owner cannot be kicked",
         )
@@ -201,15 +184,13 @@ pub async fn handle_guild_member_kick(
         )
         .await?;
     drop(guard);
-    io::send_frame(
-        stream,
-        PacketId::GuildMemberKick,
-        seq,
-        &to_payload(&GuildMemberKickPayload {
-            guild_id: req.guild_id.clone(),
-            user_id: req.user_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildMemberKick(
+            GuildMemberKickPayload {
+                guild_id: req.guild_id.clone(),
+                user_id: req.user_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }

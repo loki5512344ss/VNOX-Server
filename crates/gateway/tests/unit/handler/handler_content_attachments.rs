@@ -1,4 +1,5 @@
-use super::{Ctx, Cursor, MAX_BYTES, PacketId, handle, io, proto, validate};
+use super::{Ctx, Cursor, MAX_BYTES, PacketId, handle, proto, validate};
+use crate::net::io;
 
 #[tokio::test]
 async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result<()> {
@@ -67,8 +68,7 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
         let (mut stream, mut peer) = tokio::io::duplex(4096);
         handle(
             &mut Ctx {
-                stream: &mut stream,
-                seq: &mut 0,
+                outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
                 state: &state,
             },
             &session.session_id,
@@ -109,8 +109,7 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
     };
     handle(
         &mut Ctx {
-            stream: &mut stream,
-            seq: &mut 0,
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
             state: &state,
         },
         &session.session_id,
@@ -124,7 +123,8 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
     assert!(!accepted.attachment_id.is_empty());
     let announced = broadcasts.recv().await?;
     assert_eq!(announced.channel_id.as_deref(), Some("public"));
-    let message = proto::ChatMessage::decode(&announced.data[12..])?;
+    let message =
+        proto::ChatMessage::decode(&crate::net::outbound::encode(&announced.data, 0)[12..])?;
     assert_eq!(
         message.content,
         format!("vnox-attachment:{}", accepted.attachment_id)
@@ -145,8 +145,7 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
     };
     handle(
         &mut Ctx {
-            stream: &mut stream,
-            seq: &mut 0,
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
             state: &state,
         },
         &recipient.session_id,

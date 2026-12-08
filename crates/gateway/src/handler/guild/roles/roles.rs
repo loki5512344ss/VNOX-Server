@@ -1,18 +1,16 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::{permissions::Permissions, session},
-    net::{io, state::State},
-    proto::{PacketId, RoleCreatePayload, RoleDeletePayload, to_payload},
+    net::state::State,
+    proto::{RoleCreatePayload, RoleDeletePayload},
 };
 
 use super::send_err;
 
 pub async fn handle_role_create(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -33,8 +31,7 @@ pub async fn handle_role_create(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing MANAGE_ROLES permission",
         )
@@ -51,8 +48,7 @@ pub async fn handle_role_create(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "cannot grant requested role",
         )
@@ -76,25 +72,22 @@ pub async fn handle_role_create(
         )
         .await?;
     drop(access);
-    io::send_frame(
-        stream,
-        PacketId::RoleCreate,
-        seq,
-        &to_payload(&RoleCreatePayload {
-            guild_id: req.guild_id.clone(),
-            name: req.name.clone(),
-            color: req.color.clone(),
-            permissions: req.permissions,
-            id: role_id,
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::RoleCreate(
+            RoleCreatePayload {
+                guild_id: req.guild_id.clone(),
+                name: req.name.clone(),
+                color: req.color.clone(),
+                permissions: req.permissions,
+                id: role_id,
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_role_delete(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -115,8 +108,7 @@ pub async fn handle_role_delete(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing MANAGE_ROLES permission",
         )
@@ -127,8 +119,7 @@ pub async fn handle_role_delete(
     let Some(permissions) = role_permissions(state, &req.guild_id, &req.role_id).await? else {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "role is outside this guild",
         )
@@ -138,8 +129,7 @@ pub async fn handle_role_delete(
     if !may_grant(state, &req.guild_id, &sess.user_id, permissions).await? {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "cannot manage requested role",
         )
@@ -160,16 +150,14 @@ pub async fn handle_role_delete(
         )
         .await?;
     drop(access);
-    io::send_frame(
-        stream,
-        PacketId::RoleDelete,
-        seq,
-        &to_payload(&RoleDeletePayload {
-            guild_id: req.guild_id.clone(),
-            role_id: req.role_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::RoleDelete(
+            RoleDeletePayload {
+                guild_id: req.guild_id.clone(),
+                role_id: req.role_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }
 

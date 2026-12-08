@@ -1,15 +1,13 @@
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::session,
-    net::{io, state::State},
-    proto::{FriendInfo, FriendListPayload, PacketId, to_payload},
+    net::state::State,
+    proto::{FriendInfo, FriendListPayload},
 };
 
 pub async fn handle_friend_list(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     state: &State,
 ) -> Result<()> {
@@ -34,12 +32,10 @@ pub async fn handle_friend_list(
         });
     }
 
-    io::send_frame(
-        stream,
-        PacketId::FriendList,
-        seq,
-        &to_payload(&FriendListPayload { friends }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::FriendList(
+            FriendListPayload { friends },
+        ))
+        .await?;
     Ok(())
 }

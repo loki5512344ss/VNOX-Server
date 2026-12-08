@@ -2,7 +2,7 @@
 use super::{MAX_BODY, management, now_ms, secrets, valid_content};
 use crate::{
     net::state::{BroadcastMsg, State as Gateway},
-    proto::{ChatMessagePayload, PacketId, encode_packet, to_payload},
+    proto::ChatMessagePayload,
 };
 use axum::{
     Json, Router,
@@ -155,7 +155,7 @@ pub async fn accept(
             channel_id: Some(msg.channel_id.clone()),
             exclude_session: None,
             target_session_id: None,
-            data: encode_packet(PacketId::ChatMessage, 0, &to_payload(&msg)),
+            data: crate::net::outbound::ServerMessage::ChatMessage((msg).clone()),
         });
     }
     Ok(added)

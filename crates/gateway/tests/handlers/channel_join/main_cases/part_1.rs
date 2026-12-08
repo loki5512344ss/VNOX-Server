@@ -32,14 +32,7 @@ async fn fixture() -> (State, String) {
 
 async fn attempt_join(state: &State, session_id: &str, channel_id: &str) {
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    join(
-        &mut stream,
-        &mut 0,
-        session_id,
-        channel_id,
-        state,
-        "127.0.0.1:12345".parse().unwrap(),
-    )
+    join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), session_id, channel_id, state, "127.0.0.1:12345".parse().unwrap())
     .await
     .unwrap();
 }
@@ -167,13 +160,13 @@ async fn text_navigation_preserves_voice_and_leaving_unrelated_channel_is_noop()
             .contains(&sid)
     );
     let (mut stream, _) = tokio::io::duplex(65536);
-    super::super::leave(&mut stream, &mut 0, &sid, "general", &state)
+    super::super::leave(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, "general", &state)
         .await
         .unwrap();
     let sess = session::get(&state.sessions, &sid).await.unwrap();
     assert_eq!(sess.channel_id.as_deref(), Some("other-text"));
     assert_eq!(sess.voice_channel_id.as_deref(), Some("voice"));
-    super::super::leave(&mut stream, &mut 0, &sid, "voice", &state)
+    super::super::leave(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, "voice", &state)
         .await
         .unwrap();
     let sess = session::get(&state.sessions, &sid).await.unwrap();

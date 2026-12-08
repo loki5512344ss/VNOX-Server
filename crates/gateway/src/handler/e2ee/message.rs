@@ -1,23 +1,15 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::warn;
 
 use crate::{
     domain::session,
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        self, E2eeDmHistoryPayload, E2eeDmMessagePayload, ErrorCode, PacketId, encode_packet,
-        to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{self, E2eeDmHistoryPayload, E2eeDmMessagePayload, ErrorCode},
 };
 
 pub async fn handle_e2ee_dm_message(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -33,16 +25,14 @@ pub async fn handle_e2ee_dm_message(
     if !state.rate_limiter.try_consume(session_id) {
         state.metrics.inc(&state.metrics.rate_limited_events);
         warn!("rate-limited e2ee dm session {session_id}");
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: ErrorCode::RateLimited as u32,
-                message: "you are sending messages too quickly".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: ErrorCode::RateLimited as u32,
+                    message: "you are sending messages too quickly".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -53,16 +43,14 @@ pub async fn handle_e2ee_dm_message(
         .ok_or_else(|| anyhow::anyhow!("user not in DM"))?;
 
     if state.storage.is_blocked(&other_id, &my_id).await? {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::Blocked as u32,
-                message: "blocked".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::Blocked as u32,
+                    message: "blocked".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -80,16 +68,12 @@ pub async fn handle_e2ee_dm_message(
     if let Some(recipient_sid) =
         session::get_session_id_by_user_id(&state.sessions, &other_id).await
     {
-        let data = encode_packet(
-            PacketId::E2eeDmMessage,
-            0,
-            &to_payload(&E2eeDmMessagePayload {
-                dm_id: msg.dm_id.clone(),
-                sender_id: my_id.clone(),
-                ciphertext: msg.ciphertext.clone(),
-                timestamp: saved.timestamp,
-            }),
-        );
+        let data = crate::net::outbound::ServerMessage::E2eeDmMessage(E2eeDmMessagePayload {
+            dm_id: msg.dm_id.clone(),
+            sender_id: my_id.clone(),
+            ciphertext: msg.ciphertext.clone(),
+            timestamp: saved.timestamp,
+        });
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,
             exclude_session: None,
@@ -100,13 +84,16 @@ pub async fn handle_e2ee_dm_message(
         warn!("e2ee dm recipient offline: {}", &other_id[..8]);
     }
 
-    io::send_frame(stream, PacketId::E2eeDmMessage, seq, &to_payload(&saved)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::E2eeDmMessage(
+            (saved).clone(),
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_e2ee_dm_history(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -136,6 +123,10 @@ pub async fn handle_e2ee_dm_history(
         messages,
         limit: None,
     };
-    io::send_frame(stream, PacketId::E2eeDmHistory, seq, &to_payload(&resp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::E2eeDmHistory(
+            (resp).clone(),
+        ))
+        .await?;
     Ok(())
 }

@@ -1,13 +1,12 @@
 use super::{
-    AsyncRead, AsyncWrite, ChannelDeletePayload, ChannelListItem, ChannelListPayload, Message,
-    PacketId, Result, State, channels, encode_packet, info, io, session, to_payload,
+    ChannelDeletePayload, ChannelListItem, ChannelListPayload, Message, Result, State, channels,
+    info, session,
 };
 
 /// Handle a ChannelDelete request — remove the channel from the store and
 /// broadcast the deletion to all sessions.
 pub async fn handle_channel_delete(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -20,16 +19,14 @@ pub async fn handle_channel_delete(
 
     // Protect default channels from deletion.
     if req.channel_id == "general" || req.channel_id == "voice" {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::PermissionDenied as u32,
-                message: "cannot delete default channels".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::PermissionDenied as u32,
+                    message: "cannot delete default channels".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -43,7 +40,7 @@ pub async fn handle_channel_delete(
     .await?
     {
         drop(access);
-        super::super::denied(stream, seq).await?;
+        super::super::denied(outbound).await?;
         return Ok(());
     }
     if channel
@@ -52,16 +49,15 @@ pub async fn handle_channel_delete(
         && state.storage.forum_has_topics(&req.channel_id).await?
     {
         drop(access);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::PermissionDenied as u32,
-                message: "forum contains topics; deletion is disabled to preserve its posts".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::PermissionDenied as u32,
+                    message: "forum contains topics; deletion is disabled to preserve its posts"
+                        .into(),
+                },
+            ))
+            .await;
     }
     let children = if channel
         .as_ref()
@@ -84,16 +80,12 @@ pub async fn handle_channel_delete(
             state,
             child.guild_id.as_deref(),
             None,
-            encode_packet(
-                PacketId::ChannelEdit,
-                0,
-                &to_payload(&crate::proto::ChannelEdit {
-                    channel_id: child.id,
-                    channel_name: child.name,
-                    parent_id: Some(String::new()),
-                    position: Some(child.position),
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelEdit(crate::proto::ChannelEdit {
+                channel_id: child.id,
+                channel_name: child.name,
+                parent_id: Some(String::new()),
+                position: Some(child.position),
+            }),
         )
         .await?;
     }
@@ -106,28 +98,22 @@ pub async fn handle_channel_delete(
         super::super::notify_global(
             state,
             None,
-            encode_packet(
-                PacketId::ChannelDelete,
-                0,
-                &to_payload(&ChannelDeletePayload {
-                    channel_id: req.channel_id.clone(),
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelDelete(ChannelDeletePayload {
+                channel_id: req.channel_id.clone(),
+            }),
         );
     }
     drop(access);
 
     if !existed {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                message: "channel not found".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
+                    message: "channel not found".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -146,13 +132,9 @@ pub async fn handle_channel_delete(
                 .as_ref()
                 .and_then(|channel| channel.guild_id.as_deref()),
             None,
-            encode_packet(
-                PacketId::ChannelDelete,
-                0,
-                &to_payload(&ChannelDeletePayload {
-                    channel_id: req.channel_id.clone(),
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelDelete(ChannelDeletePayload {
+                channel_id: req.channel_id.clone(),
+            }),
         )
         .await?;
     }
@@ -162,8 +144,7 @@ pub async fn handle_channel_delete(
 
 /// Handle a ChannelList request — reply with known channels, optionally filtered by guild_id.
 pub async fn handle_channel_list(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -210,6 +191,10 @@ pub async fn handle_channel_list(
         channels: items,
         guild_id: None,
     };
-    io::send_frame(stream, PacketId::ChannelList, seq, &to_payload(&p)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::ChannelList(
+            (p).clone(),
+        ))
+        .await?;
     Ok(())
 }

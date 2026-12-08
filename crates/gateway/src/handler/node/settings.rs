@@ -1,18 +1,11 @@
 //! Public node settings and post-SESSION feature negotiation.
 use crate::{
     domain::session,
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        self, ClientFeatures, NodeSettingsRequest, NodeSettingsResult, PacketId, encode_packet,
-        to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{self, ClientFeatures, NodeSettingsRequest, NodeSettingsResult},
 };
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 pub async fn features(sid: &str, payload: &[u8], state: &State) -> Result<()> {
     anyhow::ensure!(payload.len() <= 128, "client feature report is too large");
@@ -24,8 +17,7 @@ pub async fn features(sid: &str, payload: &[u8], state: &State) -> Result<()> {
 }
 
 pub async fn handle(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     sid: &str,
     payload: &[u8],
     state: &State,
@@ -37,8 +29,7 @@ pub async fn handle(
     };
     let Some(request) = request else {
         return send(
-            stream,
-            seq,
+            outbound,
             NodeSettingsResult {
                 error_code: proto::ErrorCode::InvalidPacket as u32,
                 error: "invalid node settings request".into(),
@@ -72,7 +63,7 @@ pub async fn handle(
     if let Some((code, message)) = reject {
         result.error_code = code as u32;
         result.error = message.into();
-        return send(stream, seq, result).await;
+        return send(outbound, result).await;
     }
     if request.update {
         let name = request.display_name.trim();
@@ -81,7 +72,7 @@ pub async fn handle(
         {
             result.error_code = proto::ErrorCode::InvalidPacket as u32;
             result.error="name must contain 1–100 characters; description maximum 2000 characters, without control characters".into();
-            return send(stream, seq, result).await;
+            return send(outbound, result).await;
         }
         let guard = state.access.write().await;
         state.storage.save_node_settings(name, description).await?;
@@ -104,7 +95,7 @@ pub async fn handle(
                 channel_id: None,
                 exclude_session: None,
                 target_session_id: Some(recipient),
-                data: encode_packet(PacketId::NodeSettingsResult, 0, &to_payload(&event)),
+                data: crate::net::outbound::ServerMessage::NodeSettingsResult((event).clone()),
             });
         }
         drop(guard);
@@ -113,21 +104,18 @@ pub async fn handle(
     result.display_name = current.0.clone();
     result.description = current.1.clone();
     drop(current);
-    send(stream, seq, result).await
+    send(outbound, result).await
 }
 fn valid_text(value: &str, max: usize, multiline: bool) -> bool {
     value.chars().count()<=max && !value.chars().any(|c|(c.is_control() && !(multiline && matches!(c,'\n'|'\t'))) || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 async fn send(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     result: NodeSettingsResult,
 ) -> Result<()> {
-    io::send_frame(
-        stream,
-        PacketId::NodeSettingsResult,
-        seq,
-        &to_payload(&result),
-    )
-    .await
+    outbound
+        .send(crate::net::outbound::ServerMessage::NodeSettingsResult(
+            (result).clone(),
+        ))
+        .await
 }

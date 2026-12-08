@@ -1,16 +1,13 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::session,
-    net::io,
-    proto::{FriendDeclinePayload, PacketId, SimpleResponsePayload, to_payload},
+    proto::{FriendDeclinePayload, SimpleResponsePayload},
 };
 
 pub async fn handle_friend_decline(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &crate::net::state::State,
@@ -25,16 +22,14 @@ pub async fn handle_friend_decline(
         .decline_friend_request(&req.from_user_id, &sess.user_id)
         .await?;
 
-    io::send_frame(
-        stream,
-        PacketId::FriendDecline,
-        seq,
-        &to_payload(&SimpleResponsePayload {
-            ok: true,
-            user_id: None,
-            role_id: None,
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::FriendDecline(
+            SimpleResponsePayload {
+                ok: true,
+                user_id: None,
+                role_id: None,
+            },
+        ))
+        .await?;
     Ok(())
 }

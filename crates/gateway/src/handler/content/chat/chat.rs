@@ -3,7 +3,7 @@ use tracing::{debug, warn};
 
 use crate::{
     net::state::{BroadcastMsg, State},
-    proto::{ChatMessagePayload, ErrorCode, PacketId, encode_packet, to_payload},
+    proto::{ChatMessagePayload, ErrorCode},
 };
 
 pub async fn handle(session_id: &str, mut msg: ChatMessagePayload, state: &State) -> Result<()> {
@@ -32,14 +32,10 @@ pub async fn handle(session_id: &str, mut msg: ChatMessagePayload, state: &State
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(session_id.to_string()),
-            data: encode_packet(
-                PacketId::Error,
-                0,
-                &to_payload(&crate::proto::ErrorPayload {
-                    code: ErrorCode::RateLimited as u32,
-                    message: "you are sending messages too quickly".into(),
-                }),
-            ),
+            data: crate::net::outbound::ServerMessage::Error(crate::proto::ErrorPayload {
+                code: ErrorCode::RateLimited as u32,
+                message: "you are sending messages too quickly".into(),
+            }),
         });
         return Ok(());
     }
@@ -58,7 +54,7 @@ pub async fn handle(session_id: &str, mut msg: ChatMessagePayload, state: &State
         channel_id: Some(msg.channel_id.clone()),
         exclude_session: None,
         target_session_id: None,
-        data: encode_packet(PacketId::ChatMessage, 0, &to_payload(&msg)),
+        data: crate::net::outbound::ServerMessage::ChatMessage((msg).clone()),
     });
 
     debug!(channel=%msg.channel_id,message_id=%msg.message_id,"chat message accepted");

@@ -1,5 +1,4 @@
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::info;
 
 use crate::{
@@ -10,8 +9,7 @@ use crate::{
 use super::{broadcast_leave, set_channel, set_voice_channel};
 
 pub async fn leave(
-    _stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    _seq: &mut u32,
+    _outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     channel_id: &str,
     state: &State,

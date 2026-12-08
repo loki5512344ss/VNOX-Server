@@ -71,7 +71,7 @@ fn proof(key: &[u8; 32], issued: i64, name: &str, avatar: &str) -> Vec<u8> {
 }
 fn packet(msg: &BroadcastMsg) -> PacketId {
     PacketId::from_u16(
-        crate::proto::PacketHeader::from_bytes(msg.data[..12].try_into().unwrap()).packet_id,
+        crate::proto::PacketHeader::from_bytes(crate::net::outbound::encode(&msg.data, 0)[..12].try_into().unwrap()).packet_id,
     )
     .unwrap()
 }
@@ -84,14 +84,7 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let (mut b_socket, mut b_client) = tokio::io::duplex(65536);
     let mut a_seq = 0;
     let mut b_seq = 0;
-    crate::handler::channel::join(
-        &mut a_socket,
-        &mut a_seq,
-        &a,
-        "voice",
-        &state,
-        "127.0.0.1:1".parse().unwrap(),
-    )
+    crate::handler::channel::join(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
     for _ in 0..2 {
@@ -110,8 +103,7 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let mut events = state.broadcast.subscribe();
     let fresh = proof(&[9; 32], now() - 1, "New Name", "/v1/avatars/new");
     let mut ctx = Ctx {
-        stream: &mut a_socket,
-        seq: &mut a_seq,
+        outbound: &mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq),
         state: &state,
     };
     dispatch(
@@ -154,11 +146,10 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
             packet(&event),
             PacketId::UserJoin | PacketId::UserLeave | PacketId::Disconnect
         ));
-        assert!(
-            !may_deliver(&state, &hidden, &event.data[12..]).await
-                || packet(&event) != PacketId::ProfileUpdated
-        );
-        deliver_frame(&mut b_socket, &mut b_seq, &b, &event, &state)
+        if let crate::net::outbound::ServerMessage::ProfileUpdated(profile) = &event.data {
+            assert!(!may_deliver(&state, &hidden, profile).await);
+        }
+        deliver_frame(&mut crate::net::outbound::SessionSink::new(&mut b_socket, &mut b_seq), &b, &event, &state)
             .await
             .unwrap();
         received.push(packet(&event));
@@ -183,7 +174,7 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
         io::read_packet(&mut b_client).await.unwrap().0.packet_id,
         PacketId::ChatMessage as u16
     );
-    crate::handler::channel::leave(&mut a_socket, &mut a_seq, &a, "voice", &state)
+    crate::handler::channel::leave(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state)
         .await
         .unwrap();
     while events.try_recv().is_ok() {}
@@ -194,14 +185,7 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     )
     .await
     .unwrap();
-    crate::handler::channel::join(
-        &mut a_socket,
-        &mut a_seq,
-        &a,
-        "voice",
-        &state,
-        "127.0.0.1:1".parse().unwrap(),
-    )
+    crate::handler::channel::join(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
     let (_, snapshot) = io::read_packet(&mut a_client).await.unwrap();
@@ -223,7 +207,7 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let join = std::iter::from_fn(|| events.try_recv().ok())
         .find(|e| packet(e) == PacketId::UserJoin)
         .unwrap();
-    let join = proto::UserJoin::decode(&join.data[12..]).unwrap();
+    let join = proto::UserJoin::decode(&crate::net::outbound::encode(&join.data, 0)[12..]).unwrap();
     assert_eq!(join.nickname, "Newest Name");
     assert_eq!(join.avatar_url, "/v1/avatars/newest");
     assert_eq!(state.sessions.read().await.len(), 3);
@@ -241,11 +225,11 @@ async fn forged_wrong_account_device_expired_and_older_profiles_cannot_downgrade
     let accepted = proof(&[9; 32], now() - 1, "New Name", "/v1/avatars/new");
     apply(&state, &a, &accepted).await.unwrap();
     let event = events.try_recv().unwrap();
-    assert!(may_deliver(&state, &b, &event.data[12..]).await);
-    assert!(!may_deliver(&state, &hidden, &event.data[12..]).await);
+    assert!(may_deliver(&state, &b, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdated(event) => event, _ => panic!("profile event expected") }).await);
+    assert!(!may_deliver(&state, &hidden, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdated(event) => event, _ => panic!("profile event expected") }).await);
     state.sessions.write().await.get_mut(&b).unwrap().channel_id = None;
     assert!(
-        !may_deliver(&state, &b, &event.data[12..]).await,
+        !may_deliver(&state, &b, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdated(event) => event, _ => panic!("profile event expected") }).await,
         "queued event after access revocation is hidden"
     );
     let mut claims = account::tests::claims(&[9; 32], now());

@@ -1,16 +1,10 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{
-    domain::session,
-    net::{io, state::State},
-    proto::{DmHistoryPayload, PacketId, to_payload},
-};
+use crate::{domain::session, net::state::State, proto::DmHistoryPayload};
 
 pub async fn handle_dm_history(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -41,6 +35,10 @@ pub async fn handle_dm_history(
         search_query: None,
         limit: None,
     };
-    io::send_frame(stream, PacketId::DmHistory, seq, &to_payload(&resp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::DmHistory(
+            (resp).clone(),
+        ))
+        .await?;
     Ok(())
 }

@@ -3,15 +3,14 @@ use super::{now_ms, policy, secrets};
 use crate::{
     domain::{permissions::Permissions, storage::webhooks::Hook},
     handler::Ctx,
-    net::{io, state::State},
+    net::state::State,
     proto::{
         ErrorCode, PacketId, WebhookErrorResult, WebhookInfo, WebhookListResult, WebhookRequest,
-        WebhookResult, to_payload,
+        WebhookResult,
     },
 };
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 pub async fn authorize(state: &State, user: &str, channel: &str) -> Result<Option<String>> {
     let Some((guild_id, owner, memberships)) = state.storage.webhook_scope(channel, user).await?
@@ -42,7 +41,7 @@ fn info(h: &Hook) -> WebhookInfo {
         suspended_reason: h.suspended_reason.clone().unwrap_or_default(),
     }
 }
-pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     session_id: &str,
     pid: PacketId,
@@ -105,13 +104,12 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .iter()
             .map(info)
             .collect();
-        return io::send_frame(
-            ctx.stream,
-            PacketId::WebhookListResult,
-            ctx.seq,
-            &to_payload(&WebhookListResult { hooks, request_id }),
-        )
-        .await;
+        return ctx
+            .outbound
+            .send(crate::net::outbound::ServerMessage::WebhookListResult(
+                WebhookListResult { hooks, request_id },
+            ))
+            .await;
     }
     let mut secret = String::new();
     let hook = if pid == PacketId::WebhookCreate {
@@ -223,33 +221,29 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         }
         h
     };
-    io::send_frame(
-        ctx.stream,
-        PacketId::WebhookResult,
-        ctx.seq,
-        &to_payload(&WebhookResult {
-            hook: Some(info(&hook)),
-            secret,
-            request_id,
-        }),
-    )
-    .await
+    ctx.outbound
+        .send(crate::net::outbound::ServerMessage::WebhookResult(
+            WebhookResult {
+                hook: Some(info(&hook)),
+                secret,
+                request_id,
+            },
+        ))
+        .await
 }
-async fn error<S: AsyncRead + AsyncWrite + Unpin>(
+async fn error<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     request_id: &str,
     code: ErrorCode,
     msg: &str,
 ) -> Result<()> {
-    io::send_frame(
-        ctx.stream,
-        PacketId::WebhookErrorResult,
-        ctx.seq,
-        &to_payload(&WebhookErrorResult {
-            request_id: request_id.into(),
-            code: code as u32,
-            message: msg.into(),
-        }),
-    )
-    .await
+    ctx.outbound
+        .send(crate::net::outbound::ServerMessage::WebhookErrorResult(
+            WebhookErrorResult {
+                request_id: request_id.into(),
+                code: code as u32,
+                message: msg.into(),
+            },
+        ))
+        .await
 }

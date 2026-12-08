@@ -1,7 +1,6 @@
-//! Bounded, session-authorized Phase 1 commands on the existing LNEx stream.
+//! Bounded, session-authorized Phase 1 commands on the existing LNEx outbound.
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::{
@@ -9,11 +8,10 @@ use crate::{
         storage::phase1::{Phase1Actor, Phase1Result},
     },
     handler::Ctx,
-    net::io,
     proto::{
         DeviceRequest, DeviceResult, ErrorCode, OpaqueBlobRequest, OpaqueBlobResult, PacketId,
         Phase1Error, ToDeviceRequest, ToDeviceResult, device_result, opaque_blob_result,
-        to_device_result, to_payload,
+        to_device_result,
     },
 };
 
@@ -34,7 +32,7 @@ fn error(code: i32) -> Phase1Error {
     }
 }
 
-async fn actor<S: AsyncRead + AsyncWrite + Unpin>(
+async fn actor<S: crate::net::outbound::MessageSink>(
     ctx: &Ctx<'_, S>,
     sid: &str,
 ) -> Phase1Result<Phase1Actor> {
@@ -71,7 +69,7 @@ fn safe_error(e: Phase1Error) -> Phase1Error {
 // In particular, there is no replacement service or handler-local mutation budget.
 macro_rules! command {
     ($ctx:expr, $sid:expr, $payload:expr, $max:expr, $request:ty,
-     $result:ident, $outcome:ident, $method:ident, $pid:expr) => {{
+     $result:ident, $outcome:ident, $method:ident) => {{
         let payload = $payload;
         // Check ORIGINAL bytes before prost can allocate for unknown/repeated fields.
         let decoded = if payload.len() <= $max {
@@ -103,22 +101,22 @@ macro_rules! command {
             request_id,
             outcome: Some(outcome),
         };
-        let mut bytes = to_payload(&response);
         // Check the full protobuf, including correlation and all wrapper overhead,
         // on successes, storage errors, and persisted send/claim receipt replays.
-        if bytes.len() > 1_048_576 {
+        if response.encoded_len() > 1_048_576 {
             response.outcome = Some($outcome::Outcome::Error(error(11)));
-            bytes = to_payload(&response);
         }
-        io::send_frame($ctx.stream, $pid, $ctx.seq, &bytes).await
+        $ctx.outbound
+            .send(crate::net::outbound::ServerMessage::$result(response))
+            .await
     }};
 }
 
-/// Execute a Phase 1 command, returning application errors on the same stream.
+/// Execute a Phase 1 command, returning application errors on the same outbound.
 ///
 /// # Errors
 /// Propagates transport write/sequence failures, never Storage business errors.
-pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     session_id: &str,
     pid: PacketId,
@@ -133,8 +131,7 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             DeviceRequest,
             DeviceResult,
             device_result,
-            phase1_device,
-            PacketId::DeviceResult
+            phase1_device
         ),
         PacketId::ToDeviceRequest => command!(
             ctx,
@@ -144,8 +141,7 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             ToDeviceRequest,
             ToDeviceResult,
             to_device_result,
-            phase1_to_device,
-            PacketId::ToDeviceResult
+            phase1_to_device
         ),
         PacketId::OpaqueBlobRequest => command!(
             ctx,
@@ -155,17 +151,17 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             OpaqueBlobRequest,
             OpaqueBlobResult,
             opaque_blob_result,
-            phase1_blob,
-            PacketId::OpaqueBlobResult
+            phase1_blob
         ),
         _ => {
-            io::send_error(
-                ctx.stream,
-                ctx.seq,
-                ErrorCode::InvalidPacket,
-                "invalid phase1 command",
-            )
-            .await
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::Error(
+                    crate::proto::ErrorPayload {
+                        code: ErrorCode::InvalidPacket as u32,
+                        message: "invalid phase1 command".into(),
+                    },
+                ))
+                .await
         }
     }
 }

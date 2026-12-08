@@ -1,14 +1,14 @@
-use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
-
 use crate::{
     domain::session,
-    net::{io, state::BroadcastMsg, state::State},
+    net::{
+        outbound::{MessageSink, ServerMessage},
+        state::{BroadcastMsg, State},
+    },
 };
+use anyhow::Result;
 
 pub async fn deliver_frame(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl MessageSink,
     session_id: &str,
     msg: &BroadcastMsg,
     state: &State,
@@ -21,58 +21,23 @@ pub async fn deliver_frame(
     {
         return Ok(());
     }
-    if msg.data.len() >= crate::proto::PacketHeader::SIZE {
-        let header_bytes: [u8; crate::proto::PacketHeader::SIZE] =
-            msg.data[..crate::proto::PacketHeader::SIZE].try_into()?;
-        let hdr = crate::proto::PacketHeader::from_bytes(&header_bytes);
-        if let Some(packet) = crate::proto::PacketId::from_u16(hdr.packet_id)
-            && matches!(
-                packet,
-                crate::proto::PacketId::ChannelCreate | crate::proto::PacketId::ChannelEdit
-            )
-            && !crate::handler::channel::may_deliver_metadata(
-                state,
-                session_id,
-                packet,
-                &msg.data[crate::proto::PacketHeader::SIZE..],
-            )
-            .await
-        {
-            return Ok(());
+    let allowed = match &msg.data {
+        ServerMessage::ChannelCreate(_) | ServerMessage::ChannelEdit(_) => {
+            crate::handler::channel::may_deliver_metadata(state, session_id, &msg.data).await
         }
-        if crate::proto::PacketId::from_u16(hdr.packet_id)
-            == Some(crate::proto::PacketId::ForumChanged)
-            && !crate::handler::forum::may_deliver(
-                state,
-                session_id,
-                &msg.data[crate::proto::PacketHeader::SIZE..],
-            )
-            .await
-        {
-            return Ok(());
+        ServerMessage::ForumChanged(event) => {
+            crate::handler::forum::may_deliver(state, session_id, event).await
         }
-        if crate::proto::PacketId::from_u16(hdr.packet_id)
-            == Some(crate::proto::PacketId::ProfileUpdated)
-            && !crate::handler::profile::may_deliver(
-                state,
-                session_id,
-                &msg.data[crate::proto::PacketHeader::SIZE..],
-            )
-            .await
-        {
-            return Ok(());
+        ServerMessage::ProfileUpdated(event) => {
+            crate::handler::profile::may_deliver(state, session_id, event).await
         }
-        if crate::proto::PacketId::from_u16(hdr.packet_id)
-            == Some(crate::proto::PacketId::MediaEvent)
-            && !crate::media::may_deliver(
-                state,
-                session_id,
-                &msg.data[crate::proto::PacketHeader::SIZE..],
-            )
-            .await
-        {
-            return Ok(());
+        ServerMessage::MediaEvent(event) => {
+            crate::media::may_deliver(state, session_id, event).await
         }
+        _ => true,
+    };
+    if !allowed {
+        return Ok(());
     }
     if let Some(ref ch) = msg.channel_id {
         let access = state.access.read().await;
@@ -87,5 +52,5 @@ pub async fn deliver_frame(
         }
         drop(access);
     }
-    io::deliver_frame(stream, seq, &msg.data).await
+    outbound.send(msg.data.clone()).await
 }

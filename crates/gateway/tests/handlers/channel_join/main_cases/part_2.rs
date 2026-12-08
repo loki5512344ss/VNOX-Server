@@ -21,17 +21,11 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
         .await
         .unwrap();
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    crate::handler::channel::handle_channel_edit(
-        &mut stream,
-        &mut 0,
-        &sid,
-        &to_payload(&ChannelEditPayload {
+    crate::handler::channel::handle_channel_edit(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&ChannelEditPayload {
             channel_id: "managed".into(),
             channel_name: "stolen".into(),
             ..Default::default()
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
     assert_eq!(
@@ -41,15 +35,9 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
             .name,
         "Managed"
     );
-    crate::handler::channel::handle_channel_delete(
-        &mut stream,
-        &mut 0,
-        &sid,
-        &to_payload(&ChannelDeletePayload {
+    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&ChannelDeletePayload {
             channel_id: "managed".into(),
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
     assert!(
@@ -67,15 +55,9 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
     super::super::set_voice_channel(&state, &owner.session_id, Some("managed".into())).await;
     let (tx, mut rx) = tokio::sync::broadcast::channel(8);
     state.voice_member_tx = Some(tx);
-    crate::handler::channel::handle_channel_delete(
-        &mut stream,
-        &mut 0,
-        &owner.session_id,
-        &to_payload(&ChannelDeletePayload {
+    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner.session_id, &to_payload(&ChannelDeletePayload {
             channel_id: "managed".into(),
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
     assert!(
@@ -122,29 +104,17 @@ async fn guild_role_handlers_reject_cross_guild_targets_and_privilege_escalation
         .await
         .unwrap();
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    crate::handler::guild::handle_role_assign(
-        &mut stream,
-        &mut 0,
-        &sid,
-        &to_payload(&RoleAssignPayload {
+    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleAssignPayload {
             guild_id: guild.clone(),
             user_id: "visitor".into(),
             role_id: foreign.clone(),
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
-    crate::handler::guild::handle_role_delete(
-        &mut stream,
-        &mut 0,
-        &sid,
-        &to_payload(&RoleDeletePayload {
+    crate::handler::guild::handle_role_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleDeletePayload {
             guild_id: guild.clone(),
             role_id: foreign.clone(),
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
     assert!(
@@ -193,17 +163,11 @@ async fn guild_role_handlers_reject_cross_guild_targets_and_privilege_escalation
         )
         .await
         .unwrap();
-    crate::handler::guild::handle_role_assign(
-        &mut stream,
-        &mut 0,
-        &sid,
-        &to_payload(&RoleAssignPayload {
+    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleAssignPayload {
             guild_id: otherguild.clone(),
             user_id: "visitor".into(),
             role_id: powerful,
-        }),
-        &state,
-    )
+        }), &state)
     .await
     .unwrap();
     let actual = Permissions::from_role_perms(

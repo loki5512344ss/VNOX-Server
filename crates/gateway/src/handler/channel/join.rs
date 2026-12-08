@@ -1,26 +1,18 @@
 use super::{broadcast_leave, set_channel, set_voice_channel};
 use crate::{
     domain::{channels, session},
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        self, ChannelStatePayload, ChatHistoryPayload, MemberInfo, PacketId, UserJoinPayload,
-        encode_packet, to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{self, ChannelStatePayload, ChatHistoryPayload, MemberInfo, UserJoinPayload},
 };
 use anyhow::Result;
 use std::net::SocketAddr;
-use tokio::io::{AsyncRead, AsyncWrite};
 const HISTORY_LIMIT: i64 = 50;
 #[allow(
     clippy::too_many_arguments,
     reason = "existing connection API keeps protocol context explicit"
 )]
 pub async fn join(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     channel_id: &str,
     state: &State,
@@ -32,16 +24,14 @@ pub async fn join(
     };
     let Some(ch) = channels::get_channel(&state.channels, channel_id).await else {
         drop(guard);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::ChannelNotFound as u32,
-                message: "not found".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::ChannelNotFound as u32,
+                    message: "not found".into(),
+                },
+            ))
+            .await;
     };
     if let Some(guild) = &ch.guild_id
         && !state
@@ -52,45 +42,39 @@ pub async fn join(
             .any(|g| g.id == *guild)
     {
         drop(guard);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::PermissionDenied as u32,
-                message: "guild membership required".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::PermissionDenied as u32,
+                    message: "guild membership required".into(),
+                },
+            ))
+            .await;
     }
     if ch.kind == channels::ChannelKind::Category || !super::visible_kind(&ch.kind, &sess) {
         drop(guard);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::InvalidPacket as u32,
-                message:
-                    "categories cannot be joined and optional channel kinds require negotiation"
-                        .into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::InvalidPacket as u32,
+                    message:
+                        "categories cannot be joined and optional channel kinds require negotiation"
+                            .into(),
+                },
+            ))
+            .await;
     }
     let is_voice = ch.kind == channels::ChannelKind::Voice;
     if is_voice && state.voice_member_tx.is_none() {
         drop(guard);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::NodeUnavailable as u32,
-                message: "voice requires the combined server process".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::NodeUnavailable as u32,
+                    message: "voice requires the combined server process".into(),
+                },
+            ))
+            .await;
     }
     if is_voice && let Some(guild) = &ch.guild_id {
         let owner = state
@@ -107,16 +91,14 @@ pub async fn join(
                 .has(crate::domain::permissions::Permissions::VOICE_SPEAK)
         {
             drop(guard);
-            return io::send_frame(
-                stream,
-                PacketId::Error,
-                seq,
-                &to_payload(&proto::ErrorPayload {
-                    code: proto::ErrorCode::PermissionDenied as u32,
-                    message: "VOICE_SPEAK permission required".into(),
-                }),
-            )
-            .await;
+            return outbound
+                .send(crate::net::outbound::ServerMessage::Error(
+                    proto::ErrorPayload {
+                        code: proto::ErrorCode::PermissionDenied as u32,
+                        message: "VOICE_SPEAK permission required".into(),
+                    },
+                ))
+                .await;
         }
     }
     let previous = if is_voice {
@@ -162,16 +144,14 @@ pub async fn join(
                 channels::leave(&state.channels, channel_id, session_id).await;
                 set_voice_channel(state, session_id, None).await;
                 drop(guard);
-                return io::send_frame(
-                    stream,
-                    PacketId::Error,
-                    seq,
-                    &to_payload(&proto::ErrorPayload {
-                        code: proto::ErrorCode::NodeUnavailable as u32,
-                        message: "voice service unavailable".into(),
-                    }),
-                )
-                .await;
+                return outbound
+                    .send(crate::net::outbound::ServerMessage::Error(
+                        proto::ErrorPayload {
+                            code: proto::ErrorCode::NodeUnavailable as u32,
+                            message: "voice service unavailable".into(),
+                        },
+                    ))
+                    .await;
             }
             Some(proto::VoiceSession {
                 route_id: route_id.to_vec(),
@@ -212,7 +192,7 @@ pub async fn join(
         channel_id: Some(channel_id.into()),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: encode_packet(PacketId::UserJoin, 0, &to_payload(&message)),
+        data: crate::net::outbound::ServerMessage::UserJoin((message).clone()),
     });
     drop(guard);
     let payload = ChannelStatePayload {
@@ -225,15 +205,17 @@ pub async fn join(
         parent_id: ch.parent_id,
         position: ch.position,
     };
-    io::send_frame(stream, PacketId::ChannelState, seq, &to_payload(&payload)).await?;
-    if let Some(credentials) = credentials {
-        io::send_frame(
-            stream,
-            PacketId::VoiceSession,
-            seq,
-            &to_payload(&credentials),
-        )
+    outbound
+        .send(crate::net::outbound::ServerMessage::ChannelState(
+            (payload).clone(),
+        ))
         .await?;
+    if let Some(credentials) = credentials {
+        outbound
+            .send(crate::net::outbound::ServerMessage::VoiceSession(
+                (credentials).clone(),
+            ))
+            .await?;
     }
     if ch.kind == channels::ChannelKind::Text {
         let history = state.storage.get_history(channel_id, HISTORY_LIMIT).await?;
@@ -242,14 +224,10 @@ pub async fn join(
                 channel_id: Some(channel_id.into()),
                 exclude_session: None,
                 target_session_id: Some(session_id.into()),
-                data: encode_packet(
-                    PacketId::ChatHistory,
-                    0,
-                    &to_payload(&ChatHistoryPayload {
-                        channel_id: channel_id.into(),
-                        messages: history,
-                    }),
-                ),
+                data: crate::net::outbound::ServerMessage::ChatHistory(ChatHistoryPayload {
+                    channel_id: channel_id.into(),
+                    messages: history,
+                }),
             });
         }
     }

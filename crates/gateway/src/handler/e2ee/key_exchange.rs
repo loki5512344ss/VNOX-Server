@@ -1,23 +1,15 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::warn;
 
 use crate::{
     domain::session,
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        self, E2eeDmKeyExchangeAckPayload, E2eeDmKeyExchangePayload, ErrorCode, PacketId,
-        encode_packet, to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{self, E2eeDmKeyExchangeAckPayload, E2eeDmKeyExchangePayload, ErrorCode},
 };
 
 pub async fn handle_e2ee_key_exchange(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -37,16 +29,14 @@ pub async fn handle_e2ee_key_exchange(
         .ok_or_else(|| anyhow::anyhow!("user not in DM"))?;
 
     if state.storage.is_blocked(&other_id, &my_id).await? {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: ErrorCode::Blocked as u32,
-                message: "blocked".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: ErrorCode::Blocked as u32,
+                    message: "blocked".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -58,14 +48,11 @@ pub async fn handle_e2ee_key_exchange(
     if let Some(recipient_sid) =
         session::get_session_id_by_user_id(&state.sessions, &other_id).await
     {
-        let data = encode_packet(
-            PacketId::E2eeDmKeyExchange,
-            0,
-            &to_payload(&E2eeDmKeyExchangePayload {
+        let data =
+            crate::net::outbound::ServerMessage::E2eeDmKeyExchange(E2eeDmKeyExchangePayload {
                 dm_id: msg.dm_id.clone(),
                 e2ee_public_key: msg.e2ee_public_key.clone(),
-            }),
-        );
+            });
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,
             exclude_session: None,
@@ -76,19 +63,18 @@ pub async fn handle_e2ee_key_exchange(
         warn!("e2ee key exchange recipient offline: {}", &other_id[..8]);
     }
 
-    io::send_frame(
-        stream,
-        PacketId::E2eeDmKeyExchange,
-        seq,
-        &to_payload(&E2eeDmKeyExchangeAckPayload { dm_id: msg.dm_id }),
-    )
-    .await?;
+    outbound
+        .send(
+            crate::net::outbound::ServerMessage::E2eeDmKeyExchangeAccepted(
+                E2eeDmKeyExchangeAckPayload { dm_id: msg.dm_id },
+            ),
+        )
+        .await?;
     Ok(())
 }
 
 pub async fn handle_e2ee_key_exchange_ack(
-    _stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    _seq: &mut u32,
+    _outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -110,10 +96,8 @@ pub async fn handle_e2ee_key_exchange_ack(
     if let Some(recipient_sid) =
         session::get_session_id_by_user_id(&state.sessions, &other_id).await
     {
-        let data = encode_packet(
-            PacketId::E2eeDmKeyExchangeAck,
-            0,
-            &to_payload(&E2eeDmKeyExchangeAckPayload { dm_id: msg.dm_id }),
+        let data = crate::net::outbound::ServerMessage::E2eeDmKeyExchangeAck(
+            E2eeDmKeyExchangeAckPayload { dm_id: msg.dm_id },
         );
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,

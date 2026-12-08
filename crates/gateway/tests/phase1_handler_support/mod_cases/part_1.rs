@@ -75,8 +75,7 @@ impl Wire {
     pub async fn features(&mut self, state: &State, sid: &str, enabled: bool) {
         handler::dispatch(
             &mut Ctx {
-                stream: &mut self.server,
-                seq: &mut self.seq,
+                outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
                 state,
             },
             sid,
@@ -102,8 +101,7 @@ impl Wire {
         dispatch: bool,
     ) -> (PacketId, Vec<u8>) {
         let mut ctx = Ctx {
-            stream: &mut self.server,
-            seq: &mut self.seq,
+            outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
             state,
         };
         if dispatch {
@@ -122,8 +120,7 @@ impl Wire {
     pub async fn dispatch_only(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
         handler::dispatch(
             &mut Ctx {
-                stream: &mut self.server,
-                seq: &mut self.seq,
+                outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
                 state,
             },
             sid,

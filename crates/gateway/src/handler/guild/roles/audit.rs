@@ -1,19 +1,15 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::permissions::Permissions,
-    net::{io, state::State},
-    proto::{
-        AuditLogEntryPayload, GuildAuditLogFetchPayload, GuildAuditLogPayload, PacketId, to_payload,
-    },
+    net::state::State,
+    proto::{AuditLogEntryPayload, GuildAuditLogFetchPayload, GuildAuditLogPayload},
 };
 
 /// Fetch audit log entries for a guild (admin-only: requires VIEW_AUDIT_LOG or owner).
 pub async fn handle_audit_log_fetch(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -40,16 +36,14 @@ pub async fn handle_audit_log_fetch(
     };
 
     if !allowed {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::PermissionDenied as u32,
-                message: "audit log access requires MANAGE_GUILD".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::PermissionDenied as u32,
+                    message: "audit log access requires MANAGE_GUILD".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -72,6 +66,10 @@ pub async fn handle_audit_log_fetch(
         guild_id: req.guild_id,
         entries,
     };
-    io::send_frame(stream, PacketId::GuildAuditLog, seq, &to_payload(&resp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildAuditLog(
+            (resp).clone(),
+        ))
+        .await?;
     Ok(())
 }

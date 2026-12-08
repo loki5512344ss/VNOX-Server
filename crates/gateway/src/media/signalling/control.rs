@@ -1,11 +1,11 @@
 use super::{
-    ANSWER, AsyncRead, AsyncWrite, ChannelKind, Ctx, ICE, MediaControl, MediaEvent, Message, OFFER,
-    PacketId, Permissions, Result, Route, START, STOP, SignalBudget, State, UNWATCH, WATCH, bail,
-    channels, io, proto, send, session, to_payload, validate,
+    ANSWER, ChannelKind, Ctx, ICE, MediaControl, MediaEvent, Message, OFFER, Permissions, Result,
+    Route, START, STOP, SignalBudget, State, UNWATCH, WATCH, bail, channels, proto, send, session,
+    validate,
 };
 
 /// Invoked only by authenticated LNEx dispatch, never by an HTTP endpoint.
-pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     sender: &str,
     payload: &[u8],
@@ -17,16 +17,12 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             Ok(())
         }
         Err(error) => {
-            io::send_frame(
-                ctx.stream,
-                PacketId::Error,
-                ctx.seq,
-                &to_payload(&proto::Error {
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::Error(proto::Error {
                     code: proto::ErrorCode::PermissionDenied as u32,
                     message: format!("media: {error}"),
-                }),
-            )
-            .await
+                }))
+                .await
         }
     }
 }
@@ -103,10 +99,7 @@ pub(super) async fn authorize_and_apply(
 }
 
 /// Delivery-time membership check prevents queued SDP/ICE escaping after a leave.
-pub async fn may_deliver(state: &State, recipient: &str, payload: &[u8]) -> bool {
-    let Ok(event) = MediaEvent::decode(payload) else {
-        return false;
-    };
+pub async fn may_deliver(state: &State, recipient: &str, event: &MediaEvent) -> bool {
     if event.action == STOP || event.action == UNWATCH {
         return true;
     }

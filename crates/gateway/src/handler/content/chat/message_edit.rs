@@ -5,7 +5,7 @@ use tracing::debug;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{ChatMessagePayload, MessageDeletePayload, PacketId, encode_packet, to_payload},
+    proto::{ChatMessagePayload, MessageDeletePayload},
 };
 
 pub async fn handle_message_edit(session_id: &str, payload: &[u8], state: &State) -> Result<()> {
@@ -59,7 +59,7 @@ pub async fn handle_message_edit(session_id: &str, payload: &[u8], state: &State
         channel_id: Some(edit.channel_id.clone()),
         exclude_session: None,
         target_session_id: None,
-        data: encode_packet(PacketId::MessageEdit, 0, &to_payload(&broadcast_msg)),
+        data: crate::net::outbound::ServerMessage::MessageEdit((broadcast_msg).clone()),
     });
 
     debug!(
@@ -103,7 +103,7 @@ pub async fn handle_message_delete(session_id: &str, payload: &[u8], state: &Sta
         channel_id: Some(delete.channel_id.clone()),
         exclude_session: None,
         target_session_id: None,
-        data: encode_packet(PacketId::MessageDelete, 0, &to_payload(&delete)),
+        data: crate::net::outbound::ServerMessage::MessageDelete((delete).clone()),
     });
 
     debug!(

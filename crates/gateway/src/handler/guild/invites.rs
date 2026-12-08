@@ -1,21 +1,16 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::{permissions::Permissions, session},
-    net::{io, state::State},
-    proto::{
-        InviteAcceptPayload, InviteCreatePayload, InviteDeletePayload, InviteInfo, PacketId,
-        to_payload,
-    },
+    net::state::State,
+    proto::{InviteAcceptPayload, InviteCreatePayload, InviteDeletePayload, InviteInfo},
 };
 
 use super::{now_ms, send_err};
 
 pub async fn handle_invite_create(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -34,8 +29,7 @@ pub async fn handle_invite_create(
     .await?
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing CREATE_INVITE permission",
         )
@@ -76,13 +70,16 @@ pub async fn handle_invite_create(
         expires_at: inv.expires_at,
         created_at: inv.created_at,
     };
-    io::send_frame(stream, PacketId::InviteCreate, seq, &to_payload(&info)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::InviteCreate(
+            (info).clone(),
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_invite_accept(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -102,8 +99,7 @@ pub async fn handle_invite_accept(
         let now = now_ms();
         if now > exp {
             send_err(
-                stream,
-                seq,
+                outbound,
                 crate::proto::ErrorCode::InvalidPacket,
                 "invite expired",
             )
@@ -115,8 +111,7 @@ pub async fn handle_invite_accept(
         && inv.uses >= max
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::InvalidPacket,
             "invite max uses reached",
         )
@@ -141,23 +136,20 @@ pub async fn handle_invite_accept(
         )
         .await?;
 
-    io::send_frame(
-        stream,
-        PacketId::InviteAccept,
-        seq,
-        &to_payload(&InviteAcceptPayload {
-            code: "".into(),
-            guild_id: inv.guild_id.clone(),
-            guild_name: inv.guild_name.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::InviteAccept(
+            InviteAcceptPayload {
+                code: "".into(),
+                guild_id: inv.guild_id.clone(),
+                guild_name: inv.guild_name.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_invite_delete(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -176,8 +168,7 @@ pub async fn handle_invite_delete(
     .await?
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing MANAGE_GUILD permission",
         )
@@ -197,15 +188,13 @@ pub async fn handle_invite_delete(
             None,
         )
         .await?;
-    io::send_frame(
-        stream,
-        PacketId::InviteDelete,
-        seq,
-        &to_payload(&InviteDeletePayload {
-            guild_id: req.guild_id.clone(),
-            invite_id: req.invite_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::InviteDelete(
+            InviteDeletePayload {
+                guild_id: req.guild_id.clone(),
+                invite_id: req.invite_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }

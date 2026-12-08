@@ -8,29 +8,20 @@ mod manage;
 mod requests;
 
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{
-    net::io,
-    proto::{ErrorPayload, PacketId, to_payload},
-};
+use crate::proto::ErrorPayload;
 
 async fn send_err(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     code: crate::proto::ErrorCode,
     msg: &str,
 ) -> Result<()> {
-    io::send_frame(
-        stream,
-        PacketId::Error,
-        seq,
-        &to_payload(&ErrorPayload {
+    outbound
+        .send(crate::net::outbound::ServerMessage::Error(ErrorPayload {
             code: code as u32,
             message: msg.into(),
-        }),
-    )
-    .await
+        }))
+        .await
 }
 
 pub use decline::handle_friend_decline;
@@ -56,7 +47,7 @@ async fn notify_user(
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(id),
-            data: crate::proto::encode_packet(PacketId::FriendEvent, 0, &to_payload(event)),
+            data: crate::net::outbound::ServerMessage::FriendEvent((event).clone()),
         });
     }
 }

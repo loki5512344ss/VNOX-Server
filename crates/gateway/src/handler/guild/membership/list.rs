@@ -1,15 +1,13 @@
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::session,
-    net::{io, state::State},
-    proto::{GuildInfo, GuildListPayload, PacketId, UserRoleUpdatePayload, to_payload},
+    net::state::State,
+    proto::{GuildInfo, GuildListPayload, UserRoleUpdatePayload},
 };
 
 pub async fn handle_guild_list(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     state: &State,
 ) -> Result<()> {
@@ -36,25 +34,21 @@ pub async fn handle_guild_list(
             .max_by_key(|r| r.position)
             .map(|r| r.color.clone())
             .unwrap_or_else(|| "#ffffff".into());
-        io::send_frame(
-            stream,
-            PacketId::UserRoleUpdate,
-            seq,
-            &to_payload(&UserRoleUpdatePayload {
-                user_id: sess.user_id.clone(),
-                guild_id: g.id.clone(),
-                color,
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::UserRoleUpdate(
+                UserRoleUpdatePayload {
+                    user_id: sess.user_id.clone(),
+                    guild_id: g.id.clone(),
+                    color,
+                },
+            ))
+            .await?;
     }
 
-    io::send_frame(
-        stream,
-        PacketId::GuildList,
-        seq,
-        &to_payload(&GuildListPayload { guilds }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildList(
+            GuildListPayload { guilds },
+        ))
+        .await?;
     Ok(())
 }

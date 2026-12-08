@@ -82,8 +82,7 @@ pub(super) async fn request(
     let mut seq = 0;
     dispatch(
         &mut Ctx {
-            stream: &mut stream,
-            seq: &mut seq,
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
             state,
         },
         sid,

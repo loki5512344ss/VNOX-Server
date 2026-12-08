@@ -4,12 +4,11 @@ use prost::Message;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{PacketId, ReadReceiptBroadcastPayload, ReadReceiptPayload, encode_packet, to_payload},
+    proto::{ReadReceiptBroadcastPayload, ReadReceiptPayload},
 };
 
 pub async fn handle_read_receipt(
-    _stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
-    seq: &mut u32,
+    _outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -35,11 +34,7 @@ pub async fn handle_read_receipt(
         channel_id: Some(req.channel_id),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: encode_packet(
-            PacketId::ReadReceiptBroadcast,
-            *seq,
-            &to_payload(&broadcast_data),
-        ),
+        data: crate::net::outbound::ServerMessage::ReadReceiptBroadcast((broadcast_data).clone()),
     });
 
     Ok(())

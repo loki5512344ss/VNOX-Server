@@ -1,6 +1,10 @@
-use super::{BroadcastMsg, PacketId, State, visible_kind};
+use super::{BroadcastMsg, State, visible_kind};
 
-pub(crate) fn notify_global(state: &State, exclude: Option<&str>, data: Vec<u8>) {
+pub(crate) fn notify_global(
+    state: &State,
+    exclude: Option<&str>,
+    data: crate::net::outbound::ServerMessage,
+) {
     let _ = state.broadcast.send(BroadcastMsg {
         channel_id: None,
         exclude_session: exclude.map(str::to_owned),
@@ -14,7 +18,7 @@ pub(crate) async fn notify_guild(
     state: &State,
     guild: Option<&str>,
     exclude: Option<&str>,
-    data: Vec<u8>,
+    data: crate::net::outbound::ServerMessage,
 ) -> anyhow::Result<()> {
     let _access = state.access.read().await;
     notify_scope_locked(state, guild, exclude, data).await
@@ -25,7 +29,7 @@ pub(crate) async fn notify_scope_locked(
     state: &State,
     guild: Option<&str>,
     exclude: Option<&str>,
-    data: Vec<u8>,
+    data: crate::net::outbound::ServerMessage,
 ) -> anyhow::Result<()> {
     let Some(guild) = guild else {
         notify_global(state, exclude, data);
@@ -60,43 +64,32 @@ pub(crate) async fn notify_scope_locked(
 pub async fn may_deliver_metadata(
     state: &State,
     recipient: &str,
-    packet: PacketId,
-    payload: &[u8],
+    message: &crate::net::outbound::ServerMessage,
 ) -> bool {
-    use prost::Message;
     let Some(recipient_session) = crate::domain::session::get(&state.sessions, recipient).await
     else {
         return false;
     };
-    let guild = match packet {
-        PacketId::ChannelCreate => match crate::proto::ChannelCreatePayload::decode(payload) {
-            Ok(message) => {
-                if (message.kind == "category"
-                    && !recipient_session.client_features.channel_structure)
-                    || (message.kind == "forum" && !recipient_session.client_features.forums)
-                {
-                    return false;
-                }
-                message.guild_id
+    let guild = match message {
+        crate::net::outbound::ServerMessage::ChannelCreate(message) => {
+            if (message.kind == "category" && !recipient_session.client_features.channel_structure)
+                || (message.kind == "forum" && !recipient_session.client_features.forums)
+            {
+                return false;
             }
-            Err(_) => return false,
-        },
-        PacketId::ChannelEdit => match crate::proto::ChannelEditPayload::decode(payload) {
-            Ok(message) => {
-                match crate::domain::channels::get_channel(&state.channels, &message.channel_id)
-                    .await
-                {
-                    Some(channel) => {
-                        if !visible_kind(&channel.kind, &recipient_session) {
-                            return false;
-                        }
-                        channel.guild_id
+            message.guild_id.clone()
+        }
+        crate::net::outbound::ServerMessage::ChannelEdit(message) => {
+            match crate::domain::channels::get_channel(&state.channels, &message.channel_id).await {
+                Some(channel) => {
+                    if !visible_kind(&channel.kind, &recipient_session) {
+                        return false;
                     }
-                    None => return false,
+                    channel.guild_id
                 }
+                None => return false,
             }
-            Err(_) => return false,
-        },
+        }
         _ => return true,
     };
     let Some(guild) = guild else { return true };

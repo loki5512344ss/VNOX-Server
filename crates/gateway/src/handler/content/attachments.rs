@@ -1,13 +1,12 @@
 use crate::{
     handler::Ctx,
-    net::{io, state::BroadcastMsg},
+    net::state::BroadcastMsg,
     proto::{self, PacketId},
 };
 use anyhow::{Result, bail};
 use image::{AnimationDecoder, ImageDecoder};
 use prost::Message;
 use std::io::Cursor;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 const MAX_BYTES: usize = 3 * 1024 * 1024;
 
@@ -54,7 +53,7 @@ fn validate(data: &[u8]) -> Result<&'static str> {
     Ok(mime)
 }
 
-pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     session_id: &str,
     pid: PacketId,
@@ -168,7 +167,7 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 channel_id: Some(channel_id.clone()),
                 exclude_session: None,
                 target_session_id: None,
-                data: proto::encode_packet(PacketId::ChatMessage, 0, &proto::to_payload(&msg)),
+                data: crate::net::outbound::ServerMessage::ChatMessage((msg).clone()),
             });
             response.attachment_id = id;
             response.mime = mime.into();
@@ -192,13 +191,11 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     response.request_id = response.request_id.chars().take(128).collect();
     response.channel_id = response.channel_id.chars().take(128).collect();
     response.attachment_id = response.attachment_id.chars().take(128).collect();
-    io::send_frame(
-        ctx.stream,
-        PacketId::AttachmentResult,
-        ctx.seq,
-        &proto::to_payload(&response),
-    )
-    .await?;
+    ctx.outbound
+        .send(crate::net::outbound::ServerMessage::AttachmentResult(
+            response,
+        ))
+        .await?;
     Ok(())
 }
 #[cfg(test)]

@@ -7,21 +7,16 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
         channel_id: Some(channel.into()),
         exclude_session: None,
         target_session_id: Some(sid.clone()),
-        data: encode_packet(
-            PacketId::ChatHistory,
-            0,
-            &to_payload(&ChatHistoryPayload {
+        data: crate::net::outbound::ServerMessage::ChatHistory(ChatHistoryPayload {
                 channel_id: channel.into(),
                 messages: vec![],
             }),
-        ),
     };
     // The same queued target/channel envelope is deliverable while subscribed.
     let (mut stream, mut peer) = tokio::io::duplex(65536);
     let mut seq = 2;
-    crate::handler::deliver::deliver_frame(
-        &mut stream,
-        &mut seq,
+    crate::handler::deliver::deliver_frame(&mut crate::net::outbound::SessionSink::new(
+        &mut stream, &mut seq),
         &sid,
         &history("general"),
         &state,
@@ -36,13 +31,12 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
     );
     assert_eq!(seq, 3);
 
-    super::super::leave(&mut stream, &mut seq, &sid, "general", &state)
+    super::super::leave(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq), &sid, "general", &state)
         .await
         .unwrap();
     let (mut stream, mut peer) = tokio::io::duplex(65536);
-    crate::handler::deliver::deliver_frame(
-        &mut stream,
-        &mut seq,
+    crate::handler::deliver::deliver_frame(&mut crate::net::outbound::SessionSink::new(
+        &mut stream, &mut seq),
         &sid,
         &history("general"),
         &state,
@@ -89,7 +83,7 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
         super::super::revoke_guild_access(&state, &guild, Some("visitor")).await;
     }
     let (mut stream, mut peer) = tokio::io::duplex(65536);
-    crate::handler::deliver::deliver_frame(&mut stream, &mut seq, &sid, &queued, &state)
+    crate::handler::deliver::deliver_frame(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq), &sid, &queued, &state)
         .await
         .unwrap();
     assert_eq!(seq, 3);
@@ -145,14 +139,7 @@ async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
         member.avatar_url = format!("/v1/avatars/default/{account}");
     }
     let (mut stream, mut peer) = tokio::io::duplex(65536);
-    join(
-        &mut stream,
-        &mut 0,
-        &second.session_id,
-        "general",
-        &state,
-        "127.0.0.1:1".parse().unwrap(),
-    )
+    join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &second.session_id, "general", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
     let (header, payload) = io::read_packet(&mut peer).await.unwrap();
@@ -195,14 +182,7 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
 
     let mut events = state.broadcast.subscribe();
     let (mut stream, mut peer) = tokio::io::duplex(65536);
-    join(
-        &mut stream,
-        &mut 0,
-        &friend.session_id,
-        "general",
-        &state,
-        "127.0.0.1:1".parse().unwrap(),
-    )
+    join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &friend.session_id, "general", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
 
@@ -219,15 +199,16 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
     assert_eq!(owner.avatar_url, "/v1/avatars/owner-hash");
 
     let event = events.try_recv().unwrap();
-    let header = crate::proto::PacketHeader::from_bytes(event.data[..12].try_into().unwrap());
+    let header = crate::proto::PacketHeader::from_bytes(crate::net::outbound::encode(&event.data, 0)[..12].try_into().unwrap());
     assert_eq!(header.packet_id, PacketId::UserJoin as u16);
-    let friend_join = UserJoinPayload::decode(&event.data[12..]).unwrap();
+    let friend_join = UserJoinPayload::decode(&crate::net::outbound::encode(&event.data, 0)[12..]).unwrap();
     assert_eq!(friend_join.account_id, "friend-account");
     assert_eq!(friend_join.user_id, "friend-device");
     assert_eq!(friend_join.nickname, "Friend Name");
     assert_eq!(friend_join.avatar_url, "/v1/avatars/friend-hash");
 }
 use super::{
-    BroadcastMsg, ChannelStatePayload, ChatHistoryPayload, PacketId, State, UserJoinPayload,
-    broadcast_leave, channels, encode_packet, io, join, session, set_channel, to_payload,
+    BroadcastMsg, ChannelStatePayload, ChatHistoryPayload, State, UserJoinPayload,
+    broadcast_leave, channels, join, session, set_channel,
 };
+use crate::{net::io, proto::{PacketId, to_payload}};

@@ -1,6 +1,6 @@
 use super::{
-    ANSWER, BroadcastMsg, ICE, MediaControl, OFFER, PacketId, Result, Route, START, STOP, State,
-    UNWATCH, WATCH, bail, encode_packet, to_payload,
+    ANSWER, BroadcastMsg, ICE, MediaControl, OFFER, Result, Route, START, STOP, State, UNWATCH,
+    WATCH, bail,
 };
 
 pub(super) fn validate(req: &MediaControl) -> Result<()> {
@@ -34,7 +34,7 @@ pub(super) fn send(state: &State, routes: Vec<Route>) {
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(route.target),
-            data: encode_packet(PacketId::MediaEvent, 0, &to_payload(&route.event)),
+            data: crate::net::outbound::ServerMessage::MediaEvent((route.event).clone()),
         });
     }
 }

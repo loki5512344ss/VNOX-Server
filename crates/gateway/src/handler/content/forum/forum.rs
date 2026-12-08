@@ -5,18 +5,11 @@ use crate::{
         permissions::Permissions,
         session::{self, Session},
     },
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        self, ForumChanged, ForumOperation, ForumRequest, ForumResult, MemberInfo, PacketId,
-        encode_packet, to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{self, ForumChanged, ForumOperation, ForumRequest, ForumResult, MemberInfo},
 };
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 type Rejection = (proto::ErrorCode, &'static str);
 fn invalid(message: &'static str) -> Rejection {
@@ -92,8 +85,7 @@ async fn authorize(
 }
 
 pub async fn handle(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     sid: &str,
     payload: &[u8],
     state: &State,
@@ -105,8 +97,7 @@ pub async fn handle(
     };
     let Some(request) = request else {
         return send(
-            stream,
-            seq,
+            outbound,
             ForumResult {
                 error_code: proto::ErrorCode::InvalidPacket as u32,
                 error: "invalid forum request".into(),
@@ -153,7 +144,7 @@ pub async fn handle(
         result.error_code = code as u32;
         result.error = error.into();
         drop(guard);
-        return send(stream, seq, result).await;
+        return send(outbound, result).await;
     }
     let Some(session) = session else {
         return Ok(());
@@ -162,7 +153,7 @@ pub async fn handle(
         result.error_code = proto::ErrorCode::RateLimited as u32;
         result.error = "forum requests are too frequent".into();
         drop(guard);
-        return send(stream, seq, result).await;
+        return send(outbound, result).await;
     }
     let outcome:Result<std::result::Result<Option<ForumChanged>,Rejection>>=async {
         match operation {
@@ -204,7 +195,7 @@ pub async fn handle(
                 channel_id: Some(request.channel_id),
                 exclude_session: Some(sid.into()),
                 target_session_id: None,
-                data: encode_packet(PacketId::ForumChanged, 0, &to_payload(&event)),
+                data: crate::net::outbound::ServerMessage::ForumChanged(Box::new(event)),
             });
         }
         Ok(Ok(None)) => {}
@@ -221,21 +212,21 @@ pub async fn handle(
         }
     }
     drop(guard);
-    send(stream, seq, result).await
+    send(outbound, result).await
 }
 async fn send(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     result: ForumResult,
 ) -> Result<()> {
-    io::send_frame(stream, PacketId::ForumResult, seq, &to_payload(&result)).await
+    outbound
+        .send(crate::net::outbound::ServerMessage::ForumResult(
+            (result).clone(),
+        ))
+        .await
 }
 
 /// Topic/reply content must remain hidden if access/subscription is revoked while queued.
-pub async fn may_deliver(state: &State, sid: &str, payload: &[u8]) -> bool {
-    let Ok(event) = ForumChanged::decode(payload) else {
-        return false;
-    };
+pub async fn may_deliver(state: &State, sid: &str, event: &ForumChanged) -> bool {
     let _guard = state.access.read().await;
     let Some(session) = session::get(&state.sessions, sid).await else {
         return false;

@@ -1,12 +1,11 @@
 use super::{
-    AsyncRead, AsyncWrite, GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload,
-    Message, PacketId, Result, State, io, send_err, session, to_payload,
+    GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload, Message, Result, State,
+    send_err, session,
 };
 
 /// Fetch all roles defined in a guild (visible to all members).
 pub async fn handle_role_list_fetch(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -23,8 +22,7 @@ pub async fn handle_role_list_fetch(
         .any(|g| g.id == req.guild_id)
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "guild membership required",
         )
@@ -48,6 +46,10 @@ pub async fn handle_role_list_fetch(
         guild_id: req.guild_id,
         roles,
     };
-    io::send_frame(stream, PacketId::GuildRoleList, seq, &to_payload(&resp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildRoleList(
+            (resp).clone(),
+        ))
+        .await?;
     Ok(())
 }

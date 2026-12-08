@@ -1,19 +1,17 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::debug;
 
 use crate::{
     domain::session,
-    net::{io, state::State},
-    proto::{GuildCreatePayload, GuildInfo, PacketId, to_payload},
+    net::state::State,
+    proto::{GuildCreatePayload, GuildInfo},
 };
 
 use super::send_err;
 
 pub async fn handle_guild_create(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -25,8 +23,7 @@ pub async fn handle_guild_create(
 
     if req.name.len() < 2 || req.name.len() > 100 {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::InvalidPacket,
             "guild name must be 2-100 chars",
         )
@@ -49,7 +46,11 @@ pub async fn handle_guild_create(
         created_at: guild.created_at,
     };
 
-    io::send_frame(stream, PacketId::GuildCreate, seq, &to_payload(&info)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildCreate(
+            (info).clone(),
+        ))
+        .await?;
 
     debug!(
         "guild: {} created {} (owner={})",
@@ -59,8 +60,7 @@ pub async fn handle_guild_create(
 }
 
 pub async fn handle_guild_delete(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -79,8 +79,7 @@ pub async fn handle_guild_delete(
     if guild.owner_id != sess.user_id {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "only owner can delete guild",
         )
@@ -91,8 +90,7 @@ pub async fn handle_guild_delete(
     if state.storage.guild_has_forum_topics(&req.guild_id).await? {
         drop(guard);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "guild contains forum topics; deletion is disabled to preserve them",
         )
@@ -115,14 +113,12 @@ pub async fn handle_guild_delete(
         .await?;
 
     drop(guard);
-    io::send_frame(
-        stream,
-        PacketId::GuildDelete,
-        seq,
-        &to_payload(&crate::proto::GuildDeletePayload {
-            guild_id: req.guild_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildDelete(
+            crate::proto::GuildDeletePayload {
+                guild_id: req.guild_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }

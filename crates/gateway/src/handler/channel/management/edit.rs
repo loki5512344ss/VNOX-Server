@@ -1,17 +1,15 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::info;
 
 use crate::{
     domain::{channels, session},
-    net::{io, state::State},
-    proto::{ChannelEditPayload, PacketId, encode_packet, to_payload},
+    net::state::State,
+    proto::ChannelEditPayload,
 };
 
 pub async fn handle_channel_edit(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -31,16 +29,14 @@ pub async fn handle_channel_edit(
         || channel_name.chars().count() > 100
         || channel_name.chars().any(char::is_control)
     {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::InvalidPacket as u32,
-                message: "channel_id and channel_name are required".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::InvalidPacket as u32,
+                    message: "channel_id and channel_name are required".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -54,21 +50,19 @@ pub async fn handle_channel_edit(
     .await?
     {
         drop(access);
-        super::denied(stream, seq).await?;
+        super::denied(outbound).await?;
         return Ok(());
     }
     let Some(existing) = channel.as_ref() else {
         drop(access);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                message: "channel not found".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
+                    message: "channel not found".into(),
+                },
+            ))
+            .await;
     };
     let parent_id = match req.parent_id.as_deref() {
         Some(parent) => {
@@ -84,7 +78,7 @@ pub async fn handle_channel_edit(
     let position = req.position.unwrap_or(existing.position);
     if !super::visible_kind(&existing.kind, &sess) {
         drop(access);
-        return super::denied(stream, seq).await;
+        return super::denied(outbound).await;
     }
     if let Err(message) = super::layout::validate(
         state,
@@ -97,16 +91,14 @@ pub async fn handle_channel_edit(
     .await
     {
         drop(access);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::InvalidPacket as u32,
-                message: message.into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::InvalidPacket as u32,
+                    message: message.into(),
+                },
+            ))
+            .await;
     }
     if !state
         .storage
@@ -114,16 +106,14 @@ pub async fn handle_channel_edit(
         .await?
     {
         drop(access);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                message: "channel not found".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
+                    message: "channel not found".into(),
+                },
+            ))
+            .await;
     }
     channels::set_layout(&state.channels, &channel_id, parent_id.clone(), position).await;
     let renamed = channels::rename(&state.channels, &channel_id, &channel_name).await;
@@ -136,30 +126,24 @@ pub async fn handle_channel_edit(
         super::notify_global(
             state,
             None,
-            encode_packet(
-                PacketId::ChannelEdit,
-                0,
-                &to_payload(&ChannelEditPayload {
-                    channel_id: channel_id.clone(),
-                    channel_name: channel_name.clone(),
-                    parent_id: Some(parent_id.clone().unwrap_or_default()),
-                    position: Some(position),
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelEdit(ChannelEditPayload {
+                channel_id: channel_id.clone(),
+                channel_name: channel_name.clone(),
+                parent_id: Some(parent_id.clone().unwrap_or_default()),
+                position: Some(position),
+            }),
         );
     }
     drop(access);
     if !renamed {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                message: "channel not found".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
+                    message: "channel not found".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -178,16 +162,12 @@ pub async fn handle_channel_edit(
                 .as_ref()
                 .and_then(|channel| channel.guild_id.as_deref()),
             None,
-            encode_packet(
-                PacketId::ChannelEdit,
-                0,
-                &to_payload(&ChannelEditPayload {
-                    channel_id: channel_id.clone(),
-                    channel_name: channel_name.clone(),
-                    parent_id: Some(parent_id.clone().unwrap_or_default()),
-                    position: Some(position),
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelEdit(ChannelEditPayload {
+                channel_id: channel_id.clone(),
+                channel_name: channel_name.clone(),
+                parent_id: Some(parent_id.clone().unwrap_or_default()),
+                position: Some(position),
+            }),
         )
         .await?;
     }

@@ -14,30 +14,20 @@ mod members_list;
 mod roles;
 
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{
-    domain::permissions::Permissions,
-    net::{io, state::State},
-    proto::{ErrorPayload, PacketId, to_payload},
-};
+use crate::{domain::permissions::Permissions, net::state::State, proto::ErrorPayload};
 
 async fn send_err(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     code: crate::proto::ErrorCode,
     msg: &str,
 ) -> Result<()> {
-    io::send_frame(
-        stream,
-        PacketId::Error,
-        seq,
-        &to_payload(&ErrorPayload {
+    outbound
+        .send(crate::net::outbound::ServerMessage::Error(ErrorPayload {
             code: code as u32,
             message: msg.into(),
-        }),
-    )
-    .await
+        }))
+        .await
 }
 
 async fn require_perm(

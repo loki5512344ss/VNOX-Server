@@ -1,7 +1,7 @@
 use super::{
-    Arc, AsyncRead, AsyncWrite, AtomicUsize, BroadcastMsg, ConnGuard, PacketId,
-    PresenceEventPayload, PresenceInfo, Result, State, TcpListener, channels, debug, encode_packet,
-    error, handler, info, net, session, tls, to_payload, warn,
+    Arc, AsyncRead, AsyncWrite, AtomicUsize, BroadcastMsg, ConnGuard, PresenceEventPayload,
+    PresenceInfo, Result, State, TcpListener, channels, debug, error, handler, info, net, session,
+    tls, warn,
 };
 use crate::proto;
 
@@ -141,7 +141,7 @@ pub(super) async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             channel_id: None,
             exclude_session: Some(sid.clone()),
             target_session_id: None,
-            data: encode_packet(PacketId::PresenceEvent, 0, &to_payload(&event)),
+            data: crate::net::outbound::ServerMessage::PresenceEvent((event).clone()),
         });
     }
 

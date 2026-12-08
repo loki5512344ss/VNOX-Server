@@ -1,17 +1,10 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::session,
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{
-        PacketId, PresenceEventPayload, PresenceInfo, PresenceSyncPayload, PresenceUpdatePayload,
-        encode_packet, to_payload,
-    },
+    net::state::{BroadcastMsg, State},
+    proto::{PresenceEventPayload, PresenceInfo, PresenceSyncPayload, PresenceUpdatePayload},
 };
 
 fn valid_status(s: &str) -> bool {
@@ -29,8 +22,7 @@ fn valid_activity_type(s: &str) -> bool {
 }
 
 pub async fn handle_presence_update(
-    _stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    _outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -88,15 +80,14 @@ pub async fn handle_presence_update(
         channel_id: None,
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: encode_packet(PacketId::PresenceEvent, *seq, &to_payload(&event)),
+        data: crate::net::outbound::ServerMessage::PresenceEvent((event).clone()),
     });
 
     Ok(())
 }
 
 pub async fn handle_presence_sync(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     state: &State,
 ) -> Result<()> {
@@ -106,12 +97,10 @@ pub async fn handle_presence_sync(
 
     let presences: Vec<PresenceInfo> = state.presences.read().await.values().cloned().collect();
 
-    io::send_frame(
-        stream,
-        PacketId::PresenceSync,
-        seq,
-        &to_payload(&PresenceSyncPayload { presences }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::PresenceSync(
+            PresenceSyncPayload { presences },
+        ))
+        .await?;
     Ok(())
 }

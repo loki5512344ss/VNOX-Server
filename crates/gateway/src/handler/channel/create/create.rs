@@ -1,22 +1,20 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::{info, warn};
 
 use crate::{
     domain::{channels, session},
-    net::{io, state::State},
+    net::state::State,
     proto::{
         ChannelCreatePayload, ChannelDeletePayload, ChannelListItem, ChannelListPayload,
-        ChannelStatePayload, PacketId, encode_packet, to_payload,
+        ChannelStatePayload,
     },
 };
 
 /// Handle a ChannelCreate request — register a new channel in the store and
 /// broadcast the new ChannelState to all sessions so their sidebars update.
 pub async fn handle_channel_create(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -38,31 +36,27 @@ pub async fn handle_channel_create(
                 "channel_create from {}: invalid kind '{other}'",
                 sess.nickname
             );
-            io::send_frame(
-                stream,
-                PacketId::Error,
-                seq,
-                &to_payload(&crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::InvalidPacket as u32,
-                    message: format!("invalid channel kind: {other}"),
-                }),
-            )
-            .await?;
+            outbound
+                .send(crate::net::outbound::ServerMessage::Error(
+                    crate::proto::ErrorPayload {
+                        code: crate::proto::ErrorCode::InvalidPacket as u32,
+                        message: format!("invalid channel kind: {other}"),
+                    },
+                ))
+                .await?;
             return Ok(());
         }
     };
 
     if !super::visible_kind(&kind, &sess) {
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::InvalidPacket as u32,
-                message: "channel kind capability was not negotiated".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::InvalidPacket as u32,
+                    message: "channel kind capability was not negotiated".into(),
+                },
+            ))
+            .await;
     }
     let parent_id = req
         .parent_id
@@ -83,16 +77,14 @@ pub async fn handle_channel_create(
         || channel_id.chars().any(char::is_control)
         || channel_name.chars().any(char::is_control)
     {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::InvalidPacket as u32,
-                message: "channel_id is required".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::InvalidPacket as u32,
+                    message: "channel_id is required".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -101,23 +93,21 @@ pub async fn handle_channel_create(
     if !state.rate_limiter.try_consume(session_id) {
         state.metrics.inc(&state.metrics.rate_limited_events);
         warn!("rate-limited channel_create from {}", sess.nickname);
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::RateLimited as u32,
-                message: "slow down — too many channel operations".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::RateLimited as u32,
+                    message: "slow down — too many channel operations".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
     let access = state.access.write().await;
     if !super::may_manage_session(state, &sess, req.guild_id.as_deref()).await? {
         drop(access);
-        super::denied(stream, seq).await?;
+        super::denied(outbound).await?;
         return Ok(());
     }
 
@@ -133,16 +123,14 @@ pub async fn handle_channel_create(
     .await
     {
         drop(access);
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::InvalidPacket as u32,
-                message: message.into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::InvalidPacket as u32,
+                    message: message.into(),
+                },
+            ))
+            .await;
     }
 
     let created = if channels::get_channel(&state.channels, &channel_id)
@@ -184,32 +172,26 @@ pub async fn handle_channel_create(
         super::notify_global(
             state,
             Some(session_id),
-            encode_packet(
-                PacketId::ChannelCreate,
-                0,
-                &to_payload(&ChannelCreatePayload {
-                    channel_id: channel_id.clone(),
-                    channel_name: channel_name.clone(),
-                    kind: kind.as_str().into(),
-                    guild_id: None,
-                    parent_id: parent_id.clone(),
-                    position: req.position,
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelCreate(ChannelCreatePayload {
+                channel_id: channel_id.clone(),
+                channel_name: channel_name.clone(),
+                kind: kind.as_str().into(),
+                guild_id: None,
+                parent_id: parent_id.clone(),
+                position: req.position,
+            }),
         );
     }
     drop(access);
     if !created {
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                message: "channel already exists".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
+                    message: "channel already exists".into(),
+                },
+            ))
+            .await?;
         return Ok(());
     }
 
@@ -232,25 +214,25 @@ pub async fn handle_channel_create(
         parent_id: parent_id.clone(),
         position: req.position,
     };
-    io::send_frame(stream, PacketId::ChannelState, seq, &to_payload(&sp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::ChannelState(
+            (sp).clone(),
+        ))
+        .await?;
 
     if guild_id.is_some() {
         super::notify_guild(
             state,
             guild_id.as_deref(),
             Some(session_id),
-            encode_packet(
-                PacketId::ChannelCreate,
-                0,
-                &to_payload(&ChannelCreatePayload {
-                    channel_id: channel_id.clone(),
-                    channel_name: channel_name.clone(),
-                    kind: kind.as_str().into(),
-                    guild_id: guild_id.clone(),
-                    parent_id: parent_id.clone(),
-                    position: req.position,
-                }),
-            ),
+            crate::net::outbound::ServerMessage::ChannelCreate(ChannelCreatePayload {
+                channel_id: channel_id.clone(),
+                channel_name: channel_name.clone(),
+                kind: kind.as_str().into(),
+                guild_id: guild_id.clone(),
+                parent_id: parent_id.clone(),
+                position: req.position,
+            }),
         )
         .await?;
     }

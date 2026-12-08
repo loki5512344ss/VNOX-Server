@@ -16,7 +16,7 @@ pub use leave::leave;
 
 use crate::{
     net::state::{BroadcastMsg, State},
-    proto::{PacketId, UserLeavePayload, encode_packet, to_payload},
+    proto::UserLeavePayload,
 };
 
 pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) {
@@ -37,7 +37,7 @@ pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) 
             channel_id: Some(channel_id.into()),
             exclude_session: Some(session_id.into()),
             target_session_id: None,
-            data: encode_packet(PacketId::UserLeave, 0, &to_payload(&p)),
+            data: crate::net::outbound::ServerMessage::UserLeave((p).clone()),
         });
     }
 }
@@ -89,7 +89,7 @@ pub async fn revoke_guild_access(state: &State, guild: &str, user: Option<&str>)
                     channel_id: None,
                     exclude_session: None,
                     target_session_id: Some(sess.session_id.clone()),
-                    data: encode_packet(PacketId::VoiceState, 0, &to_payload(&event)),
+                    data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
                 });
             } else {
                 set_channel(state, &sess.session_id, None).await;
@@ -155,19 +155,16 @@ pub(super) async fn may_manage(
 }
 
 pub(super) async fn denied(
-    stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
 ) -> anyhow::Result<()> {
-    crate::net::io::send_frame(
-        stream,
-        PacketId::Error,
-        seq,
-        &to_payload(&crate::proto::ErrorPayload {
-            code: crate::proto::ErrorCode::PermissionDenied as u32,
-            message: "node administrator or guild MANAGE_CHANNELS permission required".into(),
-        }),
-    )
-    .await
+    outbound
+        .send(crate::net::outbound::ServerMessage::Error(
+            crate::proto::ErrorPayload {
+                code: crate::proto::ErrorCode::PermissionDenied as u32,
+                message: "node administrator or guild MANAGE_CHANNELS permission required".into(),
+            },
+        ))
+        .await
 }
 
 /// Caller serializes access mutation against joins. Revoke before removing cached channel metadata.
@@ -205,7 +202,7 @@ pub async fn revoke_channel(state: &State, channel: &str) {
                 channel_id: None,
                 exclude_session: None,
                 target_session_id: Some(session.session_id.clone()),
-                data: encode_packet(PacketId::VoiceState, 0, &to_payload(&event)),
+                data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
             });
         }
         broadcast_leave(state, channel, &session.session_id).await;
@@ -266,7 +263,7 @@ pub async fn recheck_voice_permissions(
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(session.session_id.clone()),
-            data: encode_packet(PacketId::VoiceState, 0, &to_payload(&event)),
+            data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
         });
     }
     Ok(())

@@ -22,18 +22,13 @@ pub mod node_settings;
 pub mod phase1;
 #[path = "social/profile/profile.rs"]
 pub mod profile;
-#[path = "../dispatch/run.rs"]
-pub mod run;
 
+pub use crate::net::outbound::run_session;
 pub use dispatch::dispatch;
-pub use run::run_session;
-
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::net::state::State;
 
-pub struct Ctx<'a, S: AsyncRead + AsyncWrite + Unpin> {
-    pub stream: &'a mut S,
-    pub seq: &'a mut u32,
+pub struct Ctx<'a, S: crate::net::outbound::MessageSink> {
+    pub outbound: &'a mut S,
     pub state: &'a State,
 }

@@ -11,7 +11,7 @@ use tracing::{debug, error, info, warn};
 use domain::storage::ChannelCache;
 use domain::{channels, config, session, storage};
 use net::state::{BroadcastMsg, State, VoiceMemberTx};
-use proto::{PacketId, PresenceEventPayload, PresenceInfo, encode_packet, to_payload};
+use proto::{PresenceEventPayload, PresenceInfo};
 
 struct ConnGuard(Arc<AtomicUsize>);
 

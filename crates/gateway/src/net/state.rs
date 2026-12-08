@@ -95,5 +95,5 @@ pub struct BroadcastMsg {
     pub channel_id: Option<String>,
     pub exclude_session: Option<String>,
     pub target_session_id: Option<String>,
-    pub data: Vec<u8>,
+    pub data: crate::net::outbound::ServerMessage,
 }

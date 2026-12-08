@@ -45,6 +45,7 @@ async fn account_devices_share_only_metadata_and_older_other_device_proof_does_n
     );
 }
 use super::{
-    BroadcastMsg, PacketId, ProfileUpdate, ProfileUpdated, State, account, apply, io, may_deliver,
-    proto, session, to_payload,
+    BroadcastMsg, ProfileUpdate, ProfileUpdated, State, account, apply, may_deliver,
+    proto, session,
 };
+use crate::{net::io, proto::{PacketId, to_payload}};

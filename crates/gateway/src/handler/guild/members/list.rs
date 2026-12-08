@@ -1,14 +1,12 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::{permissions::Permissions, session},
-    net::{io, state::State},
+    net::state::State,
     proto::{
         GuildMemberInfoPayload, GuildMemberListFetchPayload, GuildMemberListPayload,
-        GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload, PacketId,
-        RoleAssignPayload, to_payload,
+        GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload, RoleAssignPayload,
     },
 };
 
@@ -16,8 +14,7 @@ use super::{require_perm, send_err};
 
 /// Fetch the member list for a guild (visible to all members).
 pub async fn handle_member_list_fetch(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -36,8 +33,7 @@ pub async fn handle_member_list_fetch(
         .any(|g| g.id == req.guild_id)
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "guild membership required",
         )
@@ -68,14 +64,17 @@ pub async fn handle_member_list_fetch(
         guild_id: req.guild_id,
         members,
     };
-    io::send_frame(stream, PacketId::GuildMemberList, seq, &to_payload(&resp)).await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildMemberList(
+            (resp).clone(),
+        ))
+        .await?;
     Ok(())
 }
 
 /// Assign a role to a user (admin only: requires MANAGE_ROLES).
 pub async fn handle_role_assign(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -97,8 +96,7 @@ pub async fn handle_role_assign(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing MANAGE_ROLES permission",
         )
@@ -122,8 +120,7 @@ pub async fn handle_role_assign(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "role or target not permitted in this guild",
         )
@@ -148,24 +145,21 @@ pub async fn handle_role_assign(
 
     drop(access);
     // Confirm to caller.
-    io::send_frame(
-        stream,
-        PacketId::GuildRoleAssign,
-        seq,
-        &to_payload(&RoleAssignPayload {
-            guild_id: req.guild_id.clone(),
-            user_id: req.user_id.clone(),
-            role_id: req.role_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildRoleAssign(
+            RoleAssignPayload {
+                guild_id: req.guild_id.clone(),
+                user_id: req.user_id.clone(),
+                role_id: req.role_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 /// Remove a role from a user (admin only: requires MANAGE_ROLES).
 pub async fn handle_role_unassign(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -187,8 +181,7 @@ pub async fn handle_role_unassign(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "missing MANAGE_ROLES permission",
         )
@@ -212,8 +205,7 @@ pub async fn handle_role_unassign(
     {
         drop(access);
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::PermissionDenied,
             "role or target not permitted in this guild",
         )
@@ -239,17 +231,15 @@ pub async fn handle_role_unassign(
         .await?;
 
     drop(access);
-    io::send_frame(
-        stream,
-        PacketId::GuildRoleUnassign,
-        seq,
-        &to_payload(&RoleAssignPayload {
-            guild_id: req.guild_id.clone(),
-            user_id: req.user_id.clone(),
-            role_id: req.role_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::GuildRoleUnassign(
+            RoleAssignPayload {
+                guild_id: req.guild_id.clone(),
+                user_id: req.user_id.clone(),
+                role_id: req.role_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }
 

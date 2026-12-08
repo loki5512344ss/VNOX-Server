@@ -4,7 +4,7 @@ use prost::Message;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{PacketId, TypingBroadcastPayload, TypingStartPayload, encode_packet, to_payload},
+    proto::{TypingBroadcastPayload, TypingStartPayload},
 };
 
 pub async fn handle_typing_start(session_id: &str, payload: &[u8], state: &State) -> Result<()> {
@@ -24,7 +24,7 @@ pub async fn handle_typing_start(session_id: &str, payload: &[u8], state: &State
         channel_id: Some(req.channel_id),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: encode_packet(PacketId::TypingStart, 0, &to_payload(&data)),
+        data: crate::net::outbound::ServerMessage::TypingStart((data).clone()),
     });
 
     Ok(())

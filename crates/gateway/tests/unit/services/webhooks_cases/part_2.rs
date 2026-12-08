@@ -75,8 +75,7 @@ async fn lnex_management_rejects_stranger_and_creates_only_for_owner() {
         let (mut stream, mut peer) = tokio::io::duplex(65536);
         let mut seq = 0;
         let mut ctx = crate::handler::Ctx {
-            stream: &mut stream,
-            seq: &mut seq,
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
             state: &s,
         };
         management::handle(

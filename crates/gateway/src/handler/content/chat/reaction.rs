@@ -4,7 +4,7 @@ use tracing::debug;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{PacketId, ReactionPayload, encode_packet, to_payload},
+    proto::ReactionPayload,
 };
 
 pub async fn handle_reaction_add(
@@ -51,7 +51,7 @@ pub async fn handle_reaction_add(
         channel_id: Some(payload.channel_id.clone()),
         exclude_session: None,
         target_session_id: None,
-        data: encode_packet(PacketId::MessageReactionAdd, 0, &to_payload(&payload)),
+        data: crate::net::outbound::ServerMessage::MessageReactionAdd((payload).clone()),
     });
 
     debug!(
@@ -106,7 +106,7 @@ pub async fn handle_reaction_remove(
         channel_id: Some(payload.channel_id.clone()),
         exclude_session: None,
         target_session_id: None,
-        data: encode_packet(PacketId::MessageReactionRemove, 0, &to_payload(&payload)),
+        data: crate::net::outbound::ServerMessage::MessageReactionRemove((payload).clone()),
     });
 
     debug!(

@@ -1,35 +1,28 @@
 //! Account display metadata changes are authorized only by a fresh Central proof.
 use crate::{
     domain::{account, session},
-    net::{
-        io,
-        state::{BroadcastMsg, State},
-    },
-    proto::{self, PacketId, ProfileUpdate, ProfileUpdated, encode_packet, to_payload},
+    net::state::{BroadcastMsg, State},
+    proto::{self, ProfileUpdate, ProfileUpdated},
 };
 use anyhow::{Context, Result, ensure};
 use prost::Message;
 use std::collections::HashMap;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 pub async fn handle(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     sid: &str,
     payload: &[u8],
     state: &State,
 ) -> Result<()> {
     if !state.profile_rate_limiter.try_consume(sid) {
-        return io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::RateLimited as u32,
-                message: "profile updates are too frequent".into(),
-            }),
-        )
-        .await;
+        return outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::RateLimited as u32,
+                    message: "profile updates are too frequent".into(),
+                },
+            ))
+            .await;
     }
     let result: Result<()> = async {
         ensure!(payload.len() <= 8300, "profile proof is too large");
@@ -39,16 +32,15 @@ pub async fn handle(
     .await;
     if let Err(error) = result {
         tracing::debug!(%error, "rejected signed profile update");
-        io::send_frame(
-            stream,
-            PacketId::Error,
-            seq,
-            &to_payload(&proto::ErrorPayload {
-                code: proto::ErrorCode::AuthFailed as u32,
-                message: "Central profile proof is invalid or belongs to another account".into(),
-            }),
-        )
-        .await?;
+        outbound
+            .send(crate::net::outbound::ServerMessage::Error(
+                proto::ErrorPayload {
+                    code: proto::ErrorCode::AuthFailed as u32,
+                    message: "Central profile proof is invalid or belongs to another account"
+                        .into(),
+                },
+            ))
+            .await?;
     }
     Ok(())
 }
@@ -124,7 +116,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
                 channel_id: Some(channel),
                 exclude_session: None,
                 target_session_id: None,
-                data: encode_packet(PacketId::ProfileUpdated, 0, &to_payload(&event)),
+                data: crate::net::outbound::ServerMessage::ProfileUpdated((event).clone()),
             });
         }
     }
@@ -132,10 +124,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
 }
 
 /// Recheck current visibility when a queued update is delivered after access changes.
-pub async fn may_deliver(state: &State, recipient: &str, payload: &[u8]) -> bool {
-    let Ok(event) = ProfileUpdated::decode(payload) else {
-        return false;
-    };
+pub async fn may_deliver(state: &State, recipient: &str, event: &ProfileUpdated) -> bool {
     let _access = state.access.read().await;
     let sessions = state.sessions.read().await;
     let Some(recipient) = sessions.get(recipient) else {

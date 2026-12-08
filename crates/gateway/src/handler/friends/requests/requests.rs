@@ -1,18 +1,16 @@
 use anyhow::Result;
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     domain::session,
-    net::{io, state::State},
-    proto::{FriendAcceptPayload, FriendEventPayload, FriendRequestPayload, PacketId, to_payload},
+    net::state::State,
+    proto::{FriendAcceptPayload, FriendEventPayload, FriendRequestPayload},
 };
 
 use super::send_err;
 
 pub async fn handle_friend_request(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -28,8 +26,7 @@ pub async fn handle_friend_request(
         .await?
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::Blocked,
             "you are blocked by this user",
         )
@@ -43,8 +40,7 @@ pub async fn handle_friend_request(
         .await?
     {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::InvalidPacket,
             "already friends",
         )
@@ -58,8 +54,7 @@ pub async fn handle_friend_request(
         .await?;
     if !ok {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::InvalidPacket,
             "already friends or request pending",
         )
@@ -74,21 +69,18 @@ pub async fn handle_friend_request(
     };
     super::notify_user(state, &req.to_user_id, &ev).await;
 
-    io::send_frame(
-        stream,
-        PacketId::FriendRequest,
-        seq,
-        &to_payload(&FriendRequestPayload {
-            to_user_id: req.to_user_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::FriendRequest(
+            FriendRequestPayload {
+                to_user_id: req.to_user_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }
 
 pub async fn handle_friend_accept(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
     payload: &[u8],
     state: &State,
@@ -104,8 +96,7 @@ pub async fn handle_friend_accept(
         .await?;
     if !ok {
         send_err(
-            stream,
-            seq,
+            outbound,
             crate::proto::ErrorCode::InvalidPacket,
             "no pending request",
         )
@@ -120,14 +111,12 @@ pub async fn handle_friend_accept(
     };
     super::notify_user(state, &req.from_user_id, &ev).await;
 
-    io::send_frame(
-        stream,
-        PacketId::FriendAccept,
-        seq,
-        &to_payload(&FriendAcceptPayload {
-            from_user_id: req.from_user_id.clone(),
-        }),
-    )
-    .await?;
+    outbound
+        .send(crate::net::outbound::ServerMessage::FriendAccept(
+            FriendAcceptPayload {
+                from_user_id: req.from_user_id.clone(),
+            },
+        ))
+        .await?;
     Ok(())
 }

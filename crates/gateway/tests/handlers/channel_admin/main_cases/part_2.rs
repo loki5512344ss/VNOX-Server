@@ -160,14 +160,7 @@ async fn global_created_renamed_and_deleted_channels_survive_fresh_storage_boots
     )
     .await;
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    super::join(
-        &mut stream,
-        &mut 0,
-        &other,
-        "persistent-global",
-        &state,
-        "127.0.0.1:1".parse().unwrap(),
-    )
+    super::join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &other, "persistent-global", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
     assert_eq!(
@@ -209,20 +202,14 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
     let shared = state.clone();
     let actor = admin.clone();
     let task = tokio::spawn(async move {
-        super::handle_channel_create(
-            &mut socket,
-            &mut 0,
-            &actor,
-            &create("ordered-global", None),
-            &shared,
-        )
+        super::handle_channel_create(&mut crate::net::outbound::SessionSink::new(&mut socket, &mut 0), &actor, &create("ordered-global", None), &shared)
         .await
     });
     let created = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
         .await
         .unwrap()
         .unwrap();
-    let header = proto::PacketHeader::from_bytes(created.data[..12].try_into().unwrap());
+    let header = proto::PacketHeader::from_bytes(crate::net::outbound::encode(&created.data, 0)[..12].try_into().unwrap());
     assert_eq!(header.packet_id, PacketId::ChannelCreate as u16);
     assert!(
         !task.is_finished(),
@@ -238,7 +225,7 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
     )
     .await;
     let deleted = events.try_recv().unwrap();
-    let header = proto::PacketHeader::from_bytes(deleted.data[..12].try_into().unwrap());
+    let header = proto::PacketHeader::from_bytes(crate::net::outbound::encode(&deleted.data, 0)[..12].try_into().unwrap());
     assert_eq!(header.packet_id, PacketId::ChannelDelete as u16);
     crate::net::io::read_packet(&mut client).await.unwrap();
     task.await.unwrap().unwrap();
