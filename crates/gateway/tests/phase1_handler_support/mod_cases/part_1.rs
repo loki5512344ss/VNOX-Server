@@ -16,7 +16,7 @@ pub async fn state(storage: Storage) -> State {
     let mut config: Config = toml::from_str(include_str!("../../../../../dev/config.toml")).unwrap();
     config.gateway.message_rate_per_sec = Some(f32::MIN_POSITIVE);
     config.gateway.message_rate_burst = Some(1000);
-    let dir = format!("/tmp/opencode/phase1-identity-{}", db::account());
+    let dir = format!("{}/phase1-identity-{}", std::env::temp_dir().display(), db::account());
     let identity = ServerIdentity::load_or_generate(std::path::Path::new(&dir)).unwrap();
     tokio::fs::remove_dir_all(dir).await.unwrap();
     State::new(

@@ -141,7 +141,8 @@ async fn migrations_preserve_legacy_and_durable_rows_without_private_state() {
 #[tokio::test]
 async fn idempotent_account_column_upgrade_keeps_existing_rows() {
     let path = format!(
-        "/tmp/opencode/phase1-upgrade-{}.sqlite",
+        "{}/phase1-upgrade-{}.sqlite",
+        std::env::temp_dir().display(),
         uuid::Uuid::new_v4()
     );
     let p = sqlx::SqlitePool::connect(&format!("sqlite://{path}?mode=rwc"))

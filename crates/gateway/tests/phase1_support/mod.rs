@@ -4,7 +4,11 @@ use vnox_gateway::{
     proto::*,
 };
 pub async fn database() -> (Storage, String) {
-    let path = format!("/tmp/opencode/phase1-{}.sqlite", uuid::Uuid::new_v4());
+    let path = format!(
+        "{}/phase1-{}.sqlite",
+        std::env::temp_dir().display(),
+        uuid::Uuid::new_v4()
+    );
     (Storage::connect_sqlite(&path).await.unwrap(), path)
 }
 pub fn actor(account: &str, n: u32) -> Phase1Actor {

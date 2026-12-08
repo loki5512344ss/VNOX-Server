@@ -28,7 +28,11 @@ fn claim_request(b: &Phase1Actor) -> DeviceRequest {
 #[tokio::test]
 async fn precommit_future_drop_rolls_back_private_send_and_claim_transactions() {
     for is_claim in [false, true] {
-        let path = format!("/tmp/opencode/phase1-drop-{}.sqlite", uuid::Uuid::new_v4());
+        let path = format!(
+            "{}/phase1-drop-{}.sqlite",
+            std::env::temp_dir().display(),
+            uuid::Uuid::new_v4()
+        );
         let s = Storage::connect_sqlite(&path).await.unwrap();
         let a = Phase1Actor {
             account_id: uuid::Uuid::new_v4().to_string(),
