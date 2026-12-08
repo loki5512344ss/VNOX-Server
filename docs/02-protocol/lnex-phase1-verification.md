@@ -32,7 +32,7 @@ each command and `tee` exit was captured immediately from `PIPESTATUS`.
 Every command below and every associated `tee` exited **0**. Empty successful
 format/lint logs are supported by status files, not inferred to mean success.
 
-Evidence prefix: `/tmp/opencode/vnox-phase1-final-` (local validation artifacts,
+Evidence prefix: `/tmp/vnox/vnox-phase1-final-` (local validation artifacts,
 not committed files). Each table stem has `.log` and `.status` files.
 
 | Exact command | Result | Evidence stem |
@@ -42,8 +42,8 @@ not committed files). Each table stem has `.log` and `.status` files.
 | `cargo clippy --all-targets -- -D warnings` | Completed without warnings/errors | `clippy` |
 | `git diff --check` | No tracked-diff whitespace errors; repeated after documentation writes | `diff-check` |
 | `/home/loki/.local/share/zed/extensions/work/proto/buf-v1.75.0/buf lint protocol --error-format=text` | No diagnostics | `buf` |
-| `python3 /tmp/opencode/vnox-phase1-final-schema-check.py` | Installed protoc 36.1 compiled actual, contract and base descriptors; consistency assertions passed | `schema` |
-| `python3 /tmp/opencode/vnox-phase1-buf-lsp-probe.py` | Actual Buf LSP 1.75.0 published zero final diagnostics for both schemas | `buf-lsp` |
+| `python3 /tmp/vnox/vnox-phase1-final-schema-check.py` | Installed protoc 36.1 compiled actual, contract and base descriptors; consistency assertions passed | `schema` |
+| `python3 /tmp/vnox/vnox-phase1-buf-lsp-probe.py` | Actual Buf LSP 1.75.0 published zero final diagnostics for both schemas | `buf-lsp` |
 
 Counts were parsed from the fresh test log, not copied from earlier reports:
 
@@ -83,10 +83,10 @@ TLS admission and voice transport remain in place. This is server infrastructure
 not client Olm/Megolm, peer verification, cross-signing, backups or voice E2EE.
 
 The independent source/security review is recorded in
-`/tmp/opencode/vnox-phase1-final-review.md`, with the final appended disposition
+`/tmp/vnox/vnox-phase1-final-review.md`, with the final appended disposition
 superseding its historical open-minor section: **0 outstanding findings and
 0 blockers**, with explicit limitations. The final fix is described in
-`/tmp/opencode/vnox-phase1-final-fix-report.md`. This validator consumed that review
+`/tmp/vnox/vnox-phase1-final-fix-report.md`. This validator consumed that review
 and reran the command gate; it does not misrepresent the reviewer's source audit as
 a second complete validator security audit.
 
@@ -109,7 +109,7 @@ Phase 1 modules remain below the plan's 350-line guidance; the largest is
 `gateway/src/domain/storage/phase1/queue.rs` at 244 lines. Previously identified
 independent `voice-node/build.rs` and rate-limit test-fixture changes were preserved.
 No Cargo manifest/lockfile differs from base; no dependencies were added/installed.
-No `docs/superpowers/` directory exists. An explicit scan covers trailing whitespace
+An explicit scan covers trailing whitespace
 and final newlines in changed/untracked source/docs, beyond `git diff --check`.
 
 ## Exact limitations
@@ -141,4 +141,4 @@ and final newlines in changed/untracked source/docs, beyond `git diff --check`.
 Machine-readable evidence also includes `test-totals.json`, `baseline.json`,
 `tree-pre-docs.json` and `tree-preservation.json` under the same evidence prefix.
 The final handoff is appended to
-`/tmp/opencode/vnox-phase1-final-validation-report.md`.
+`/tmp/vnox/vnox-phase1-final-validation-report.md`.
