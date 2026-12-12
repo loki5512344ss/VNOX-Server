@@ -12,6 +12,35 @@ pub struct Config {
     #[serde(default)]
     pub server: ServerConfig,
     pub federation: Option<FederationConfig>,
+    #[serde(default)]
+    pub central: CentralConfig,
+}
+
+/// Embedded Central mode: the node issues account proofs itself.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CentralConfig {
+    /// "external" (default) trusts `[gateway.central_account]`; "embedded" uses the
+    /// local issuer key in `<data_dir>/central/`.
+    #[serde(default)]
+    pub mode: CentralMode,
+    /// Bearer token for the embedded admin HTTP API. 32 random bytes, hex or base64.
+    /// When unset in embedded mode, admin routes are disabled.
+    pub admin_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CentralMode {
+    #[default]
+    External,
+    Embedded,
+}
+
+impl CentralConfig {
+    pub fn is_embedded(&self) -> bool {
+        matches!(self.mode, CentralMode::Embedded)
+    }
 }
 
 impl Config {
@@ -215,6 +244,7 @@ pub fn parse_config(text: &str) -> Result<Config> {
             "storage" => validate_section::<StorageConfig>(section, value.clone())?,
             "server" => validate_section::<ServerConfig>(section, value.clone())?,
             "federation" => validate_section::<FederationConfig>(section, value.clone())?,
+            "central" => validate_section::<CentralConfig>(section, value.clone())?,
             _ => anyhow::bail!("unknown field `{section}` in root section"),
         }
     }

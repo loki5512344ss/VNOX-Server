@@ -2,6 +2,8 @@
 pub mod admin;
 #[path = "bootstrap/mod.rs"]
 pub mod bootstrap;
+#[path = "central/mod.rs"]
+pub mod central;
 #[path = "domain/mod.rs"]
 pub mod domain;
 #[path = "handler/mod.rs"]
