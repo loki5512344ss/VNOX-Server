@@ -48,12 +48,41 @@ pub fn safe_avatar_path(path: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"/-".contains(&b))
 }
 
-/// Verify an account proof against configured issuer trust and the authenticated device key.
-/// Returns the Central account UUID; no input key can establish its own trust.
+/// Issuer trust anchor: either the configured external Central operator or the
+/// node's own embedded issuer.
+pub enum TrustAnchor<'a> {
+    External(&'a CentralAccountConfig),
+    Embedded(&'a crate::central::Issuer),
+}
+
+impl TrustAnchor<'_> {
+    fn issuer_uuid(&self) -> Result<uuid::Uuid> {
+        match self {
+            TrustAnchor::External(cfg) => {
+                uuid::Uuid::parse_str(&cfg.issuer).context("invalid Central issuer")
+            }
+            TrustAnchor::Embedded(issuer) => Ok(issuer.id),
+        }
+    }
+
+    fn verifying_key(&self) -> Result<VerifyingKey> {
+        let hex_key = match self {
+            TrustAnchor::External(cfg) => &cfg.public_key,
+            TrustAnchor::Embedded(issuer) => &issuer.public_key,
+        };
+        let bytes: [u8; 32] = hex::decode(hex_key)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid Central issuer key"))?;
+        VerifyingKey::from_bytes(&bytes).context("invalid Central issuer key")
+    }
+}
+
+/// Verify an account proof against the configured issuer trust and the authenticated
+/// device key. Returns the Central account UUID; no input key can establish its own trust.
 pub fn verify(
     proof: &[u8],
     device_public_key: &[u8; 32],
-    trust: Option<&CentralAccountConfig>,
+    trust: Option<&TrustAnchor>,
     now: i64,
 ) -> Result<AccountClaims> {
     let trust = trust.context("Central account issuer is not configured")?;
@@ -64,10 +93,7 @@ pub fn verify(
     let envelope: Envelope = serde_json::from_slice(proof).context("invalid account proof")?;
     let claims_bytes = hex::decode(&envelope.claims).context("invalid account claims encoding")?;
     let signature = Signature::from_slice(&hex::decode(&envelope.signature)?)?;
-    let public_key: [u8; 32] = hex::decode(&trust.public_key)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("invalid Central issuer key"))?;
-    let key = VerifyingKey::from_bytes(&public_key)?;
+    let key = trust.verifying_key()?;
     let mut signed = CONTEXT.to_vec();
     signed.extend_from_slice(&claims_bytes);
     key.verify_strict(&signed, &signature)
@@ -78,10 +104,7 @@ pub fn verify(
         "unsupported account proof"
     );
     let issuer = uuid::Uuid::parse_str(&claims.issuer).context("invalid account issuer")?;
-    ensure!(
-        issuer == uuid::Uuid::parse_str(&trust.issuer)?,
-        "untrusted account issuer"
-    );
+    ensure!(issuer == trust.issuer_uuid()?, "untrusted account issuer");
     let subject = uuid::Uuid::parse_str(&claims.subject).context("invalid account subject")?;
     ensure!(!subject.is_nil(), "invalid account subject");
     ensure!(

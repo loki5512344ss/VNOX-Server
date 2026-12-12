@@ -1,4 +1,4 @@
-use super::{CONTEXT, CentralAccountConfig, verify};
+use super::{CONTEXT, CentralAccountConfig, TrustAnchor, verify};
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
@@ -30,24 +30,43 @@ fn signed_profile_is_bound_to_account_and_unsafe_avatar_is_dropped() {
     let mut value = claims(&[9; 32], 1000);
     value["display_name"] = json!("Central Name");
     value["avatar_url"] = json!("/v1/avatars/default/c3ebd30f-6bb4-4c31-9016-bec57e986c93");
-    let verified = verify(&sign(value.clone()), &[9; 32], Some(&trust()), 1001).unwrap();
+    let verified = verify(
+        &sign(value.clone()),
+        &[9; 32],
+        Some(&TrustAnchor::External(&trust())),
+        1001,
+    )
+    .unwrap();
     assert_eq!(verified.display_name.as_deref(), Some("Central Name"));
     assert!(verified.avatar_url.is_some());
     value["avatar_url"] = json!("https://github.com/avatar");
     assert!(
-        verify(&sign(value), &[9; 32], Some(&trust()), 1001)
-            .unwrap()
-            .avatar_url
-            .is_none()
+        verify(
+            &sign(value),
+            &[9; 32],
+            Some(&TrustAnchor::External(&trust())),
+            1001
+        )
+        .unwrap()
+        .avatar_url
+        .is_none()
     );
 }
 #[test]
 fn trusted_identity_bound_proof_is_accepted() {
-    assert!(verify(&proof(&[9; 32], 1000), &[9; 32], Some(&trust()), 1001).is_ok());
+    assert!(
+        verify(
+            &proof(&[9; 32], 1000),
+            &[9; 32],
+            Some(&TrustAnchor::External(&trust())),
+            1001
+        )
+        .is_ok()
+    );
 }
 #[test]
 fn missing_proof_and_missing_trust_fail_closed() {
-    assert!(verify(&[], &[9; 32], Some(&trust()), 1001).is_err());
+    assert!(verify(&[], &[9; 32], Some(&TrustAnchor::External(&trust())), 1001).is_err());
     assert!(verify(&proof(&[9; 32], 1000), &[9; 32], None, 1001).is_err());
 }
 #[test]
@@ -62,12 +81,28 @@ fn expiration_future_and_excessive_lifetime_are_rejected() {
         let mut value = claims(&[9; 32], 1000);
         value["issued_at"] = json!(issued);
         value["expires_at"] = json!(expires);
-        assert!(verify(&sign(value), &[9; 32], Some(&trust()), 1000).is_err());
+        assert!(
+            verify(
+                &sign(value),
+                &[9; 32],
+                Some(&TrustAnchor::External(&trust())),
+                1000
+            )
+            .is_err()
+        );
     }
 }
 #[test]
 fn wrong_identity_issuer_audience_and_signature_are_rejected() {
-    assert!(verify(&proof(&[9; 32], 1000), &[8; 32], Some(&trust()), 1001).is_err());
+    assert!(
+        verify(
+            &proof(&[9; 32], 1000),
+            &[8; 32],
+            Some(&TrustAnchor::External(&trust())),
+            1001
+        )
+        .is_err()
+    );
     for (field, value) in [
         ("issuer", "45cb4c36-7846-41f3-adf6-39e2e208cd50"),
         ("audience", "other"),
@@ -75,7 +110,15 @@ fn wrong_identity_issuer_audience_and_signature_are_rejected() {
     ] {
         let mut claims = claims(&[9; 32], 1000);
         claims[field] = json!(value);
-        assert!(verify(&sign(claims), &[9; 32], Some(&trust()), 1001).is_err());
+        assert!(
+            verify(
+                &sign(claims),
+                &[9; 32],
+                Some(&TrustAnchor::External(&trust())),
+                1001
+            )
+            .is_err()
+        );
     }
     let mut envelope: Value = serde_json::from_slice(&proof(&[9; 32], 1000)).unwrap();
     envelope["signature"] = json!("00".repeat(64));
@@ -83,7 +126,7 @@ fn wrong_identity_issuer_audience_and_signature_are_rejected() {
         verify(
             &serde_json::to_vec(&envelope).unwrap(),
             &[9; 32],
-            Some(&trust()),
+            Some(&TrustAnchor::External(&trust())),
             1001
         )
         .is_err()
@@ -92,6 +135,59 @@ fn wrong_identity_issuer_audience_and_signature_are_rejected() {
 #[test]
 fn malformed_and_oversized_envelopes_are_rejected() {
     for proof in [b"{}".to_vec(), b"not-json".to_vec(), vec![b' '; 8193]] {
-        assert!(verify(&proof, &[9; 32], Some(&trust()), 1001).is_err());
+        assert!(
+            verify(
+                &proof,
+                &[9; 32],
+                Some(&TrustAnchor::External(&trust())),
+                1001
+            )
+            .is_err()
+        );
     }
+}
+
+#[test]
+fn embedded_issuer_proof_is_accepted_and_foreign_issuer_is_rejected() {
+    let dir = std::env::temp_dir().join(format!("vnox-embedded-verify-{}", uuid::Uuid::new_v4()));
+    let issuer = crate::central::Issuer::load_or_create(&dir).unwrap();
+    let mut value = json!({
+        "version":1,
+        "issuer":issuer.id.to_string(),
+        "subject":"c3ebd30f-6bb4-4c31-9016-bec57e986c93",
+        "public_key":hex::encode([9u8; 32]),
+        "issued_at":1000,
+        "expires_at":1600,
+        "audience":"vnox-gateway"
+    });
+    let raw = serde_json::to_vec(&value).unwrap();
+    let signature = issuer.sign_account_claims(&raw);
+    let envelope = serde_json::to_vec(&json!({
+        "claims":hex::encode(&raw),
+        "signature":hex::encode(&signature),
+    }))
+    .unwrap();
+    let anchor = TrustAnchor::Embedded(&issuer);
+    let claims = verify(&envelope, &[9; 32], Some(&anchor), 1001).unwrap();
+    assert_eq!(claims.account_id, "c3ebd30f-6bb4-4c31-9016-bec57e986c93");
+    // Proof signed by the embedded issuer is rejected under external trust and vice versa.
+    assert!(
+        verify(
+            &envelope,
+            &[9; 32],
+            Some(&TrustAnchor::External(&trust())),
+            1001
+        )
+        .is_err()
+    );
+    assert!(verify(&proof(&[9; 32], 1000), &[9; 32], Some(&anchor), 1001).is_err());
+    // Tampered claims fail.
+    value["subject"] = json!("00000000-0000-0000-0000-000000000000");
+    let raw2 = serde_json::to_vec(&value).unwrap();
+    let envelope2 = serde_json::to_vec(&json!({
+        "claims":hex::encode(&raw2),
+        "signature":hex::encode(&signature),
+    }))
+    .unwrap();
+    assert!(verify(&envelope2, &[9; 32], Some(&anchor), 1001).is_err());
 }

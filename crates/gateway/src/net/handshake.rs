@@ -124,7 +124,7 @@ pub async fn run(
     let account = match crate::domain::account::verify(
         &msg.account_proof,
         &pubkey,
-        state.config.gateway.central_account.as_ref(),
+        state.trust_anchor().as_ref(),
         now,
     ) {
         Ok(account) => account,

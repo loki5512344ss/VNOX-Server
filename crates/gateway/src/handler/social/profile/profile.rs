@@ -56,12 +56,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let claims = account::verify(
-        proof,
-        &device,
-        state.config.gateway.central_account.as_ref(),
-        now,
-    )?;
+    let claims = account::verify(proof, &device, state.trust_anchor().as_ref(), now)?;
     ensure!(
         claims.account_id == current.account_id,
         "profile proof account does not match session"

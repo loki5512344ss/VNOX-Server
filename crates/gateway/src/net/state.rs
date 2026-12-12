@@ -44,6 +44,8 @@ pub struct State {
     pub voice_member_tx: Option<VoiceMemberTx>,
     /// E2EE key store: user_id -> X25519 public key bytes
     pub e2ee_keys: Arc<RwLock<HashMap<String, Vec<u8>>>>,
+    /// Embedded Central local issuer; `None` in external mode.
+    pub central_issuer: Option<Arc<crate::central::Issuer>>,
 }
 
 impl State {
@@ -86,6 +88,21 @@ impl State {
             profile_rate_limiter: Arc::new(RateLimiter::new(1.0, 4)),
             voice_member_tx,
             e2ee_keys: Arc::new(RwLock::new(HashMap::new())),
+            central_issuer: None,
+        }
+    }
+
+    /// The account-proof trust anchor for this node: embedded issuer in
+    /// `[central] mode = "embedded"`, otherwise the configured external Central.
+    pub fn trust_anchor(&self) -> Option<crate::domain::account::TrustAnchor<'_>> {
+        if let Some(issuer) = &self.central_issuer {
+            Some(crate::domain::account::TrustAnchor::Embedded(issuer))
+        } else {
+            self.config
+                .gateway
+                .central_account
+                .as_ref()
+                .map(crate::domain::account::TrustAnchor::External)
         }
     }
 }

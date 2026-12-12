@@ -95,7 +95,7 @@ pub async fn run(cfg: Arc<config::Config>, voice_member_tx: Option<VoiceMemberTx
     let metrics = admin::metrics::Metrics::new();
     let sessions_count = Arc::new(AtomicUsize::new(0));
     let channels_count = Arc::new(AtomicUsize::new(0));
-    let state = State::new(
+    let mut state = State::new(
         session::new_store(),
         channels::new_store(),
         Arc::new(storage),
@@ -107,6 +107,16 @@ pub async fn run(cfg: Arc<config::Config>, voice_member_tx: Option<VoiceMemberTx
         channels_count.clone(),
         voice_member_tx,
     );
+    if cfg.central.is_embedded() {
+        let issuer = crate::central::Issuer::load_or_create(
+            &crate::central::Issuer::directory_of(&cfg.storage.data_dir),
+        )?;
+        info!(
+            "embedded Central enabled — local issuer {} ({})",
+            issuer.id, issuer.public_key
+        );
+        state.central_issuer = Some(Arc::new(issuer));
+    }
 
     state
         .storage
