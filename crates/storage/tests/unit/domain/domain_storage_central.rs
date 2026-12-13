@@ -76,3 +76,58 @@ async fn first_account_becomes_node_admin_and_devices_bind() {
     drop(storage);
     let _ = tokio::fs::remove_file(path).await;
 }
+
+#[tokio::test]
+async fn list_central_accounts_reports_device_counts() {
+    let (storage, path) = fresh("list").await;
+    assert!(storage.list_central_accounts().await.unwrap().is_empty());
+
+    let id1 = storage
+        .create_central_account(Some("alice".into()), &"aa".repeat(32), 1000)
+        .await
+        .unwrap();
+    let id2 = storage
+        .create_central_account(None, &"bb".repeat(32), 1001)
+        .await
+        .unwrap();
+    // A third account without a handle.
+    let _ = storage
+        .create_central_account(Some("alice2".into()), &"cc".repeat(32), 1002)
+        .await;
+    let rows = storage.list_central_accounts().await.unwrap();
+    assert_eq!(rows.len(), 3);
+    let alice = rows.iter().find(|r| r.id == id1).unwrap();
+    assert_eq!(alice.handle.as_deref(), Some("alice"));
+    assert_eq!(alice.display_name, None);
+    assert_eq!(alice.created_at, 1000);
+    assert_eq!(alice.devices, 1);
+    let anon = rows.iter().find(|r| r.id == id2).unwrap();
+    assert_eq!(anon.handle, None);
+    assert_eq!(anon.devices, 1);
+
+    // After revoking devices the count drops to zero but the account stays listed.
+    assert_eq!(storage.revoke_central_account(&id1).await.unwrap(), 1);
+    let rows = storage.list_central_accounts().await.unwrap();
+    assert_eq!(rows.iter().find(|r| r.id == id1).unwrap().devices, 0);
+
+    drop(storage);
+    let _ = tokio::fs::remove_file(path).await;
+}
+
+#[tokio::test]
+async fn revoke_node_admin_removes_admin_grant() {
+    let (storage, path) = fresh("revoke-admin").await;
+    let id = storage
+        .create_central_account(Some("op".into()), &"dd".repeat(32), 1000)
+        .await
+        .unwrap();
+    storage.grant_node_admin(&id).await.unwrap();
+    assert!(storage.is_central_admin(&id).await.unwrap());
+    assert_eq!(storage.revoke_node_admin(&id).await.unwrap(), 1);
+    assert!(!storage.is_central_admin(&id).await.unwrap());
+    // Revoking again is a no-op.
+    assert_eq!(storage.revoke_node_admin(&id).await.unwrap(), 0);
+
+    drop(storage);
+    let _ = tokio::fs::remove_file(path).await;
+}

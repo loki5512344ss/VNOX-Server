@@ -8,6 +8,11 @@ use sha2::{Digest, Sha256};
 
 use super::{Pool, Storage};
 
+#[path = "accounts.rs"]
+mod accounts;
+
+pub use accounts::CentralAccountRow;
+
 pub fn hash_code(code: &str) -> String {
     hex::encode(Sha256::digest(code.as_bytes()))
 }

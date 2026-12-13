@@ -52,6 +52,8 @@ url = "2.5.9"
 [dev-dependencies]
 # Test clients: a TLS 1.2 only client needs the `tls12` feature of rustls.
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+# Router-level tests drive the admin app in-process.
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true
