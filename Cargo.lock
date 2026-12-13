@@ -2897,7 +2897,9 @@ name = "vnox-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hex",
  "prost",
+ "rand",
  "serde_json",
  "sha2",
  "sqlx",

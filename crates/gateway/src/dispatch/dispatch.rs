@@ -17,6 +17,19 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
     addr: std::net::SocketAddr,
 ) -> Result<()> {
     match pid {
+        PacketId::InviteBind => {
+            super::central::handle(ctx, payload).await?;
+        }
+        PacketId::InviteResult => {
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::Error(
+                    crate::proto::ErrorPayload {
+                        code: crate::proto::ErrorCode::InvalidPacket as u32,
+                        message: "result packets are not commands".into(),
+                    },
+                ))
+                .await?;
+        }
         PacketId::DeviceRequest | PacketId::ToDeviceRequest | PacketId::OpaqueBlobRequest => {
             super::phase1::handle(ctx, session_id, pid, payload).await?;
         }

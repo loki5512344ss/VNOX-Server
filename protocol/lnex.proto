@@ -593,3 +593,7 @@ message OpaqueBlobGetReply { string key = 1; bytes ciphertext = 2; }
 message OpaqueBlobDeleteReply { string key = 1; bool removed = 2; }
 message OpaqueBlobReply { oneof body { OpaqueBlobPutReply put = 1; OpaqueBlobGetReply get = 2; OpaqueBlobDeleteReply delete = 3; } }
 message OpaqueBlobResult { string request_id = 1; oneof outcome { OpaqueBlobReply result = 2; Phase1Error error = 3; } }
+// Embedded Central: invite-based device enrollment (embedded mode only).
+message InviteBind { string code = 1; bytes device_public_key = 2; }
+message InviteBindReply { string account_id = 1; bytes account_proof = 2; }
+message InviteResult { string request_id = 1; oneof outcome { InviteBindReply result = 2; Phase1Error error = 3; } }

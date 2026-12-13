@@ -115,6 +115,24 @@ impl Storage {
                         activity_type TEXT,
                         activity_text TEXT,
                         last_seen INTEGER NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS central_accounts (
+                        id TEXT PRIMARY KEY, handle TEXT, display_name TEXT,
+                        created_at INTEGER NOT NULL
+                     );
+                     CREATE UNIQUE INDEX IF NOT EXISTS idx_central_handle ON central_accounts (handle);
+                     CREATE TABLE IF NOT EXISTS central_devices (
+                        device_key TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                        created_at INTEGER NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_central_devices_account ON central_devices (account_id);
+                     CREATE TABLE IF NOT EXISTS central_admins (
+                        account_id TEXT PRIMARY KEY, granted_at INTEGER NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS central_invites (
+                        code_hash TEXT PRIMARY KEY, handle TEXT,
+                        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+                        used_at INTEGER
                      );",
                 )
                 .execute(p)
@@ -231,6 +249,24 @@ impl Storage {
                         activity_type TEXT,
                         activity_text TEXT,
                         last_seen BIGINT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS central_accounts (
+                        id TEXT PRIMARY KEY, handle TEXT, display_name TEXT,
+                        created_at BIGINT NOT NULL
+                     );
+                     CREATE UNIQUE INDEX IF NOT EXISTS idx_central_handle ON central_accounts (handle);
+                     CREATE TABLE IF NOT EXISTS central_devices (
+                        device_key TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                        created_at BIGINT NOT NULL
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_central_devices_account ON central_devices (account_id);
+                     CREATE TABLE IF NOT EXISTS central_admins (
+                        account_id TEXT PRIMARY KEY, granted_at BIGINT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS central_invites (
+                        code_hash TEXT PRIMARY KEY, handle TEXT,
+                        created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+                        used_at BIGINT
                      );",
                 )
                 .execute(p)

@@ -94,4 +94,5 @@ messages! {
     DeviceResult(DeviceResult) => DeviceResult,
     ToDeviceResult(ToDeviceResult) => ToDeviceResult,
     OpaqueBlobResult(OpaqueBlobResult) => OpaqueBlobResult,
+    InviteResult(InviteResult) => InviteResult,
 }

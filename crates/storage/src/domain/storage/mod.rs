@@ -1,5 +1,7 @@
 #[path = "messages/attachments.rs"]
 pub mod attachments;
+#[path = "central/mod.rs"]
+pub mod central;
 #[path = "social/dm_unread.rs"]
 pub mod dm_unread;
 #[path = "social/dms.rs"]

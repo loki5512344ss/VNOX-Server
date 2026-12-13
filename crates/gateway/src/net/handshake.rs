@@ -199,7 +199,12 @@ pub async fn run(
         channel_structure: true,
         forums: true,
         lnex_phase1: true,
-        node_admin: state.config.gateway.is_node_admin(&sess.account_id),
+        node_admin: state.config.gateway.is_node_admin(&sess.account_id)
+            || state
+                .storage
+                .is_central_admin(&sess.account_id)
+                .await
+                .unwrap_or(false),
         session_id: sess.session_id.clone(),
         token: sess.token.clone(),
         expires_at,

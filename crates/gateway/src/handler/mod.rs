@@ -1,3 +1,5 @@
+#[path = "central/mod.rs"]
+pub mod central;
 #[path = "channel/access.rs"]
 pub mod channel;
 #[path = "content/mod.rs"]
