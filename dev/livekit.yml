@@ -1,0 +1,15 @@
+# LiveKit server config for local development (dev keys only, never for production).
+# Used by deploy/livekit/docker-compose.yml. TURN is disabled; WebRTC works over
+# host/UDP directly, which is enough for LAN and IP-based deployments.
+port: 7880
+bind_addresses:
+  - "0.0.0.0"
+  - "::"
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+keys:
+  devkey: devsecret-devsecret-devsecret-00
+logging:
+  level: info

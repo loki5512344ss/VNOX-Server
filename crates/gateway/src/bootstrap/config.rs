@@ -2,6 +2,8 @@ use anyhow::Result;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::path::PathBuf;
 
+pub use crate::media::livekit::config::LiveKitConfig;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -14,6 +16,11 @@ pub struct Config {
     pub federation: Option<FederationConfig>,
     #[serde(default)]
     pub central: CentralConfig,
+    /// Self-hosted LiveKit server for browser-grade voice (WSS). When unset or
+    /// `enabled = false` the gateway does not advertise `livekit_voice_v1` and
+    /// answers MediaSessionRequest with a not-supported error.
+    #[serde(default)]
+    pub livekit: LiveKitConfig,
 }
 
 /// Embedded Central mode: the node issues account proofs itself.
@@ -226,6 +233,7 @@ pub fn load() -> Result<Config> {
 
     let config = parse_config(&text)?;
     config.gateway.validate_admin_accounts()?;
+    config.livekit.validate()?;
     Ok(config)
 }
 
@@ -245,11 +253,14 @@ pub fn parse_config(text: &str) -> Result<Config> {
             "server" => validate_section::<ServerConfig>(section, value.clone())?,
             "federation" => validate_section::<FederationConfig>(section, value.clone())?,
             "central" => validate_section::<CentralConfig>(section, value.clone())?,
+            "livekit" => validate_section::<LiveKitConfig>(section, value.clone())?,
             _ => anyhow::bail!("unknown field `{section}` in root section"),
         }
     }
 
-    toml::from_str(text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))
+    let config: Config = toml::from_str(text).map_err(|e| anyhow::anyhow!("invalid config: {e}"))?;
+    config.livekit.validate()?;
+    Ok(config)
 }
 
 fn validate_section<T: DeserializeOwned>(section: &str, value: toml::Value) -> Result<()> {
@@ -261,3 +272,6 @@ fn validate_section<T: DeserializeOwned>(section: &str, value: toml::Value) -> R
 #[cfg(test)]
 #[path = "../../tests/unit/domain/domain_config.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../../tests/unit/domain/domain_livekit_config.rs"]
+mod livekit_tests;
