@@ -9,8 +9,6 @@ macro_rules! messages {
             $($variant(proto::$body),)*
             /// Box the large nested topic/post event to keep queued messages small.
             ForumChanged(Box<proto::ForumChanged>),
-            /// Historical acknowledgement is literally `{}` on the wire.
-            DmReadAck,
             /// Top-level v5 error body.
             ErrorV5(v5::Error),
             RegisterDeviceResult(v5::RegisterDeviceResult),
@@ -53,6 +51,30 @@ macro_rules! messages {
             MessageDeletedEvent(v5::MessageDeletedEvent),
             TypingEvent(v5::TypingEvent),
             ReadReceiptEvent(v5::ReadReceiptEvent),
+            StartDmResult(v5::StartDmResult),
+            SendDmResult(v5::SendDmResult),
+            GetDmHistoryResult(v5::GetDmHistoryResult),
+            AckDmReadResult(v5::AckDmReadResult),
+            ExchangeE2eeDmKeyResult(v5::ExchangeE2eeDmKeyResult),
+            AckE2eeDmKeyExchangeResult(v5::AckE2eeDmKeyExchangeResult),
+            SendE2eeDmResult(v5::SendE2eeDmResult),
+            GetE2eeDmHistoryResult(v5::GetE2eeDmHistoryResult),
+            RequestFriendResult(v5::RequestFriendResult),
+            AcceptFriendResult(v5::AcceptFriendResult),
+            DeclineFriendResult(v5::DeclineFriendResult),
+            RemoveFriendResult(v5::RemoveFriendResult),
+            ListFriendsResult(v5::ListFriendsResult),
+            BlockUserResult(v5::BlockUserResult),
+            UnblockUserResult(v5::UnblockUserResult),
+            ListBlocksResult(v5::ListBlocksResult),
+            UpdatePresenceResult(v5::UpdatePresenceResult),
+            SyncPresenceResult(v5::SyncPresenceResult),
+            DmMessageEvent(v5::DmMessageEvent),
+            E2eeDmKeyExchangeEvent(v5::E2eeDmKeyExchangeEvent),
+            E2eeDmKeyExchangeAckEvent(v5::E2eeDmKeyExchangeAckEvent),
+            E2eeDmMessageEvent(v5::E2eeDmMessageEvent),
+            FriendEvent(v5::FriendEvent),
+            PresenceEvent(v5::PresenceEvent),
         }
         impl ServerMessage {
             fn legacy_payload(&self) -> Option<(PacketId, Vec<u8>)> {
@@ -63,13 +85,12 @@ macro_rules! messages {
                     Self::ForumChanged(body) => {
                         Some((PacketId::ForumChanged, body.encode_to_vec()))
                     }
-                    Self::DmReadAck => Some((PacketId::DmReadAck, b"{}".to_vec())),
                     _ => None,
                 }
             }
 
             /// Convert a typed message into its v5 envelope. Errors and Pong use
-            /// their v5 bodies; migrated device/voice results use their own bodies;
+            /// their v5 bodies; migrated results and pushes use their own bodies;
             /// all not yet migrated messages travel in the temporary LegacyPacket.
             pub(crate) fn server_frame(&self, request_id: u64) -> v5::ServerFrame {
                 use v5::server_frame::Body as Out;
@@ -139,6 +160,30 @@ macro_rules! messages {
                     Self::MessageDeletedEvent(r) => result_frame(request_id, Out::MessageDeletedEvent(r.clone())),
                     Self::TypingEvent(r) => result_frame(request_id, Out::TypingEvent(r.clone())),
                     Self::ReadReceiptEvent(r) => result_frame(request_id, Out::ReadReceiptEvent(r.clone())),
+                    Self::StartDmResult(r) => result_frame(request_id, Out::StartDmResult(r.clone())),
+                    Self::SendDmResult(r) => result_frame(request_id, Out::SendDmResult(r.clone())),
+                    Self::GetDmHistoryResult(r) => result_frame(request_id, Out::GetDmHistoryResult(r.clone())),
+                    Self::AckDmReadResult(r) => result_frame(request_id, Out::AckDmReadResult(r.clone())),
+                    Self::ExchangeE2eeDmKeyResult(r) => result_frame(request_id, Out::ExchangeE2eeDmKeyResult(r.clone())),
+                    Self::AckE2eeDmKeyExchangeResult(r) => result_frame(request_id, Out::AckE2eeDmKeyExchangeResult(r.clone())),
+                    Self::SendE2eeDmResult(r) => result_frame(request_id, Out::SendE2eeDmResult(r.clone())),
+                    Self::GetE2eeDmHistoryResult(r) => result_frame(request_id, Out::GetE2eeDmHistoryResult(r.clone())),
+                    Self::RequestFriendResult(r) => result_frame(request_id, Out::RequestFriendResult(r.clone())),
+                    Self::AcceptFriendResult(r) => result_frame(request_id, Out::AcceptFriendResult(r.clone())),
+                    Self::DeclineFriendResult(r) => result_frame(request_id, Out::DeclineFriendResult(r.clone())),
+                    Self::RemoveFriendResult(r) => result_frame(request_id, Out::RemoveFriendResult(r.clone())),
+                    Self::ListFriendsResult(r) => result_frame(request_id, Out::ListFriendsResult(r.clone())),
+                    Self::BlockUserResult(r) => result_frame(request_id, Out::BlockUserResult(r.clone())),
+                    Self::UnblockUserResult(r) => result_frame(request_id, Out::UnblockUserResult(r.clone())),
+                    Self::ListBlocksResult(r) => result_frame(request_id, Out::ListBlocksResult(r.clone())),
+                    Self::UpdatePresenceResult(r) => result_frame(request_id, Out::UpdatePresenceResult(r.clone())),
+                    Self::SyncPresenceResult(r) => result_frame(request_id, Out::SyncPresenceResult(r.clone())),
+                    Self::DmMessageEvent(r) => result_frame(request_id, Out::DmMessageEvent(r.clone())),
+                    Self::E2eeDmKeyExchangeEvent(r) => result_frame(request_id, Out::E2eeDmKeyExchangeEvent(r.clone())),
+                    Self::E2eeDmKeyExchangeAckEvent(r) => result_frame(request_id, Out::E2eeDmKeyExchangeAckEvent(r.clone())),
+                    Self::E2eeDmMessageEvent(r) => result_frame(request_id, Out::E2eeDmMessageEvent(r.clone())),
+                    Self::FriendEvent(r) => result_frame(request_id, Out::FriendEvent(r.clone())),
+                    Self::PresenceEvent(r) => result_frame(request_id, Out::PresenceEvent(r.clone())),
                     _ => {
                         if let Some((id, payload)) = self.legacy_payload() {
                             v5::ServerFrame {
@@ -180,15 +225,6 @@ messages! {
     Error(Error) => Error,
     Pong(Pong) => Pong,
     VoiceSession(VoiceSession) => VoiceSession,
-    DmStart(DmStartResponse) => DmStart,
-    DmMessage(DmMessage) => DmMessage,
-    DmHistory(DmHistory) => DmHistory,
-    E2eeDmKeyExchange(E2eeDmKeyExchange) => E2eeDmKeyExchange,
-    // The existing server acknowledges with this body under the exchange ID.
-    E2eeDmKeyExchangeAccepted(E2eeDmKeyExchangeAck) => E2eeDmKeyExchange,
-    E2eeDmKeyExchangeAck(E2eeDmKeyExchangeAck) => E2eeDmKeyExchangeAck,
-    E2eeDmMessage(E2eeDmMessage) => E2eeDmMessage,
-    E2eeDmHistory(E2eeDmHistory) => E2eeDmHistory,
     GuildCreate(GuildInfo) => GuildCreate,
     GuildDelete(GuildDelete) => GuildDelete,
     GuildList(GuildList) => GuildList,
@@ -206,17 +242,6 @@ messages! {
     GuildRoleAssign(RoleAssign) => GuildRoleAssign,
     GuildRoleUnassign(RoleAssign) => GuildRoleUnassign,
     GuildRoleList(GuildRoleList) => GuildRoleList,
-    PresenceSync(PresenceSync) => PresenceSync,
-    PresenceEvent(PresenceEvent) => PresenceEvent,
-    FriendRequest(FriendRequest) => FriendRequest,
-    FriendAccept(FriendAccept) => FriendAccept,
-    FriendDecline(SimpleResponse) => FriendDecline,
-    FriendRemove(SimpleResponse) => FriendRemove,
-    BlockUser(SimpleResponse) => BlockUser,
-    UnblockUser(SimpleResponse) => UnblockUser,
-    FriendList(FriendList) => FriendList,
-    BlockList(BlockList) => BlockList,
-    FriendEvent(FriendEvent) => FriendEvent,
     ProfileUpdated(ProfileUpdated) => ProfileUpdated,
     NodeSettingsResult(NodeSettingsResult) => NodeSettingsResult,
     ForumResult(ForumResult) => ForumResult,

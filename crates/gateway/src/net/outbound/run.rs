@@ -177,6 +177,12 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         )
                         .await?;
                     }
+                    Some(body) if crate::handler::social::handles(&body) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        crate::handler::social::handle(&mut ctx, session_id, body).await?;
+                    }
                     Some(Body::BindInvite(request)) => {
                         let mut outbound = SessionSink::new(stream, seq);
                         outbound.set_request_id(request_id);

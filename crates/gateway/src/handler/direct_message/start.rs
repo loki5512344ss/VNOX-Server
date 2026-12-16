@@ -1,20 +1,17 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::session,
     net::state::State,
-    proto::{self, DmStartPayload, DmStartResponsePayload},
+    proto::{self, v5},
 };
 
 pub async fn handle_dm_start(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::StartDm,
     state: &State,
 ) -> Result<()> {
-    let req = DmStartPayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -73,7 +70,7 @@ pub async fn handle_dm_start(
         .get_dm_messages(&dm_id, 50, None, None)
         .await?;
 
-    let resp = DmStartResponsePayload {
+    let resp = v5::StartDmResult {
         dm_id,
         other_user_id: other_id,
         other_nickname: nickname,
@@ -82,7 +79,7 @@ pub async fn handle_dm_start(
         other_account_id,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::DmStart((resp).clone()))
+        .send(crate::net::outbound::ServerMessage::StartDmResult(resp))
         .await?;
     Ok(())
 }
@@ -90,11 +87,9 @@ pub async fn handle_dm_start(
 pub async fn handle_dm_read_ack(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::AckDmRead,
     state: &State,
 ) -> Result<()> {
-    let req = crate::proto::DmReadAckPayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -104,7 +99,9 @@ pub async fn handle_dm_read_ack(
     state.storage.reset_dm_unread(&req.dm_id, &my_id).await?;
 
     outbound
-        .send(crate::net::outbound::ServerMessage::DmReadAck)
+        .send(crate::net::outbound::ServerMessage::AckDmReadResult(
+            v5::AckDmReadResult {},
+        ))
         .await?;
     Ok(())
 }

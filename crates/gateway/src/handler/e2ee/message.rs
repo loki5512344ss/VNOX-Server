@@ -1,21 +1,18 @@
 use anyhow::Result;
-use prost::Message;
 use tracing::warn;
 
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{self, E2eeDmHistoryPayload, E2eeDmMessagePayload, ErrorCode},
+    proto::{self, ErrorCode, v5},
 };
 
 pub async fn handle_e2ee_dm_message(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    msg: v5::SendE2eeDm,
     state: &State,
 ) -> Result<()> {
-    let msg = E2eeDmMessagePayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -68,12 +65,13 @@ pub async fn handle_e2ee_dm_message(
     if let Some(recipient_sid) =
         session::get_session_id_by_user_id(&state.sessions, &other_id).await
     {
-        let data = crate::net::outbound::ServerMessage::E2eeDmMessage(E2eeDmMessagePayload {
-            dm_id: msg.dm_id.clone(),
-            sender_id: my_id.clone(),
-            ciphertext: msg.ciphertext.clone(),
-            timestamp: saved.timestamp,
-        });
+        let data =
+            crate::net::outbound::ServerMessage::E2eeDmMessageEvent(v5::E2eeDmMessageEvent {
+                dm_id: msg.dm_id.clone(),
+                sender_id: my_id.clone(),
+                ciphertext: msg.ciphertext.clone(),
+                timestamp: saved.timestamp,
+            });
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,
             exclude_session: None,
@@ -85,8 +83,13 @@ pub async fn handle_e2ee_dm_message(
     }
 
     outbound
-        .send(crate::net::outbound::ServerMessage::E2eeDmMessage(
-            (saved).clone(),
+        .send(crate::net::outbound::ServerMessage::SendE2eeDmResult(
+            v5::SendE2eeDmResult {
+                dm_id: msg.dm_id,
+                sender_id: my_id,
+                ciphertext: msg.ciphertext,
+                timestamp: saved.timestamp,
+            },
         ))
         .await?;
     Ok(())
@@ -95,11 +98,9 @@ pub async fn handle_e2ee_dm_message(
 pub async fn handle_e2ee_dm_history(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::GetE2eeDmHistory,
     state: &State,
 ) -> Result<()> {
-    let req = E2eeDmHistoryPayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -118,14 +119,13 @@ pub async fn handle_e2ee_dm_history(
         .get_e2ee_dm_messages(&req.dm_id, limit)
         .await?;
 
-    let resp = E2eeDmHistoryPayload {
+    let resp = v5::GetE2eeDmHistoryResult {
         dm_id: req.dm_id,
         messages,
-        limit: None,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::E2eeDmHistory(
-            (resp).clone(),
+        .send(crate::net::outbound::ServerMessage::GetE2eeDmHistoryResult(
+            resp,
         ))
         .await?;
     Ok(())

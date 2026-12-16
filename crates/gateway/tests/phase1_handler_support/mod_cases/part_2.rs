@@ -35,3 +35,21 @@ impl Wire {
         self.receive().await
     }
 }
+pub fn d_err(r: DeviceResult, code: i32) {
+    match r.outcome.unwrap() {
+        device_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn q_err(r: ToDeviceResult, code: i32) {
+    match r.outcome.unwrap() {
+        to_device_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn b_err(r: OpaqueBlobResult, code: i32) {
+    match r.outcome.unwrap() {
+        opaque_blob_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
+    }
+}

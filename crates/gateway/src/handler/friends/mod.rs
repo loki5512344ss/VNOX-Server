@@ -9,7 +9,7 @@ mod requests;
 
 use anyhow::Result;
 
-use crate::proto::ErrorPayload;
+use crate::proto::v5;
 
 async fn send_err(
     outbound: &mut impl crate::net::outbound::MessageSink,
@@ -17,10 +17,12 @@ async fn send_err(
     msg: &str,
 ) -> Result<()> {
     outbound
-        .send(crate::net::outbound::ServerMessage::Error(ErrorPayload {
-            code: code as u32,
-            message: msg.into(),
-        }))
+        .send(crate::net::outbound::ServerMessage::Error(
+            crate::proto::ErrorPayload {
+                code: code as u32,
+                message: msg.into(),
+            },
+        ))
         .await
 }
 
@@ -29,11 +31,7 @@ pub use list::handle_friend_list;
 pub use manage::{handle_block_list, handle_block_user, handle_friend_remove, handle_unblock_user};
 pub use requests::{handle_friend_accept, handle_friend_request};
 
-async fn notify_user(
-    state: &crate::net::state::State,
-    user: &str,
-    event: &crate::proto::FriendEventPayload,
-) {
+async fn notify_user(state: &crate::net::state::State, user: &str, event: &v5::FriendEvent) {
     let ids: Vec<_> = state
         .sessions
         .read()
@@ -47,7 +45,7 @@ async fn notify_user(
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(id),
-            data: crate::net::outbound::ServerMessage::FriendEvent((event).clone()),
+            data: crate::net::outbound::ServerMessage::FriendEvent(event.clone()),
         });
     }
 }

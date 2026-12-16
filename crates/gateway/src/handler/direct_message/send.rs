@@ -1,21 +1,18 @@
 use anyhow::Result;
-use prost::Message;
 use tracing::warn;
 
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{self, DmMessagePayload, ErrorCode},
+    proto::{self, ErrorCode, v5},
 };
 
 pub async fn handle_dm_message(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    msg: v5::SendDm,
     state: &State,
 ) -> Result<()> {
-    let msg = DmMessagePayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -68,7 +65,7 @@ pub async fn handle_dm_message(
     if let Some(recipient_sid) =
         session::get_session_id_by_user_id(&state.sessions, &other_id).await
     {
-        let data = crate::net::outbound::ServerMessage::DmMessage(DmMessagePayload {
+        let data = crate::net::outbound::ServerMessage::DmMessageEvent(v5::DmMessageEvent {
             dm_id: msg.dm_id.clone(),
             sender_id: my_id.clone(),
             content: msg.content.clone(),
@@ -85,8 +82,13 @@ pub async fn handle_dm_message(
     }
 
     outbound
-        .send(crate::net::outbound::ServerMessage::DmMessage(
-            (saved).clone(),
+        .send(crate::net::outbound::ServerMessage::SendDmResult(
+            v5::SendDmResult {
+                dm_id: msg.dm_id,
+                sender_id: my_id,
+                content: msg.content,
+                timestamp: saved.timestamp,
+            },
         ))
         .await?;
     Ok(())

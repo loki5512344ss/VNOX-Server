@@ -3,9 +3,18 @@ use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::DuplexStream;
 use vnox_gateway::{
     bootstrap::server_identity::ServerIdentity,
-    domain::{channels, config::Config, session, storage::Storage},
-    handler::{self, Ctx},
-    net::{io, outbound::SessionSink, state::State},
+    domain::{
+        channels,
+        config::Config,
+        session,
+        storage::Storage,
+    },
+    handler::{self, Ctx, devices, social},
+    net::{
+        io,
+        outbound::SessionSink,
+        state::State,
+    },
     proto::*,
 };
 pub use vnox_gateway::domain::storage::phase1::*;
@@ -125,19 +134,14 @@ impl Wire {
             outbound: &mut outbound,
             state,
         };
-        if vnox_gateway::handler::devices::handles(&body) {
-            vnox_gateway::handler::devices::handle(&mut ctx, sid, request_id, body)
+        if social::handles(&body) {
+            social::handle(&mut ctx, sid, body).await.unwrap();
+        } else if vnox_gateway::handler::chat::handles(&body) {
+            vnox_gateway::handler::chat::handle(&mut ctx, sid, body, "127.0.0.1:9".parse().unwrap())
                 .await
                 .unwrap();
-        } else if vnox_gateway::handler::chat::handles(&body) {
-            vnox_gateway::handler::chat::handle(
-                &mut ctx,
-                sid,
-                body,
-                "127.0.0.1:9".parse().unwrap(),
-            )
-            .await
-            .unwrap();
+        } else if devices::handles(&body) {
+            devices::handle(&mut ctx, sid, request_id, body).await.unwrap();
         } else {
             match body {
                 v5::client_frame::Body::BindInvite(request) => {
@@ -279,22 +283,4 @@ pub fn safe_error(e: StorageError, code: i32) {
     assert!(!e.message.is_empty());
     assert!(e.message.is_ascii() && e.message.len() <= 160);
     assert!(!e.message.contains("SQL") && !e.message.contains("sqlite"));
-}
-pub fn d_err(r: DeviceResult, code: i32) {
-    match r.outcome.unwrap() {
-        device_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
-    }
-}
-pub fn q_err(r: ToDeviceResult, code: i32) {
-    match r.outcome.unwrap() {
-        to_device_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
-    }
-}
-pub fn b_err(r: OpaqueBlobResult, code: i32) {
-    match r.outcome.unwrap() {
-        opaque_blob_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
-    }
 }

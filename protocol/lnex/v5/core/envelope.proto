@@ -13,6 +13,10 @@ import "lnex/v5/chat/chat.proto";
 import "lnex/v5/channels/channels.proto";
 
 // imports: social group
+import "lnex/v5/social/dm.proto";
+import "lnex/v5/social/e2ee_dm.proto";
+import "lnex/v5/social/friends.proto";
+import "lnex/v5/social/presence.proto";
 
 // imports: content group
 
@@ -60,6 +64,24 @@ message ClientFrame {
     UpdateReadReceipt update_read_receipt = 30;
 
     // client bodies: social group (tags 100-199)
+    StartDm start_dm = 100;
+    SendDm send_dm = 101;
+    GetDmHistory get_dm_history = 102;
+    AckDmRead ack_dm_read = 103;
+    ExchangeE2eeDmKey exchange_e2ee_dm_key = 104;
+    AckE2eeDmKeyExchange ack_e2ee_dm_key_exchange = 105;
+    SendE2eeDm send_e2ee_dm = 106;
+    GetE2eeDmHistory get_e2ee_dm_history = 107;
+    RequestFriend request_friend = 108;
+    AcceptFriend accept_friend = 109;
+    DeclineFriend decline_friend = 110;
+    RemoveFriend remove_friend = 111;
+    ListFriends list_friends = 112;
+    BlockUser block_user = 113;
+    UnblockUser unblock_user = 114;
+    ListBlocks list_blocks = 115;
+    UpdatePresence update_presence = 116;
+    SyncPresence sync_presence = 117;
 
     // client bodies: content group (tags 200-299)
 
@@ -119,6 +141,30 @@ message ServerFrame {
     VoiceStateEvent voice_state_event = 46;
 
     // server bodies: social group (tags 100-199)
+    StartDmResult start_dm_result = 100;
+    SendDmResult send_dm_result = 101;
+    GetDmHistoryResult get_dm_history_result = 102;
+    AckDmReadResult ack_dm_read_result = 103;
+    ExchangeE2eeDmKeyResult exchange_e2ee_dm_key_result = 104;
+    AckE2eeDmKeyExchangeResult ack_e2ee_dm_key_exchange_result = 105;
+    SendE2eeDmResult send_e2ee_dm_result = 106;
+    GetE2eeDmHistoryResult get_e2ee_dm_history_result = 107;
+    RequestFriendResult request_friend_result = 108;
+    AcceptFriendResult accept_friend_result = 109;
+    DeclineFriendResult decline_friend_result = 110;
+    RemoveFriendResult remove_friend_result = 111;
+    ListFriendsResult list_friends_result = 112;
+    BlockUserResult block_user_result = 113;
+    UnblockUserResult unblock_user_result = 114;
+    ListBlocksResult list_blocks_result = 115;
+    UpdatePresenceResult update_presence_result = 116;
+    SyncPresenceResult sync_presence_result = 117;
+    DmMessageEvent dm_message_event = 118;
+    E2eeDmKeyExchangeEvent e2ee_dm_key_exchange_event = 119;
+    E2eeDmKeyExchangeAckEvent e2ee_dm_key_exchange_ack_event = 120;
+    E2eeDmMessageEvent e2ee_dm_message_event = 121;
+    FriendEvent friend_event = 122;
+    PresenceEvent presence_event = 123;
 
     // server bodies: content group (tags 200-299)
 
