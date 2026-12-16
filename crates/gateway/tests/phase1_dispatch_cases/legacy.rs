@@ -59,15 +59,14 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
     w.dispatch_only(&s, &sid, PacketId::ChatMessage, &chat.encode_to_vec())
         .await;
     let event = broadcasts.recv().await.unwrap();
-    let head = PacketHeader::from_bytes(
-        vnox_gateway::net::outbound::encode(&event.data, 0)[..12]
-            .try_into()
-            .unwrap(),
-    );
-    assert_eq!(head.packet_id, PacketId::ChatMessage as u16);
-    let message =
-        ChatMessagePayload::decode(&vnox_gateway::net::outbound::encode(&event.data, 0)[12..])
-            .unwrap();
+    let encoded = vnox_gateway::net::outbound::encode(&event.data, 0);
+    let body = &encoded[4..];
+    let frame = v5::ServerFrame::decode(body).unwrap();
+    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected Legacy broadcast");
+    };
+    assert_eq!(legacy.packet_id, PacketId::ChatMessage as u32);
+    let message = ChatMessagePayload::decode(legacy.payload.as_slice()).unwrap();
     assert_eq!(message.sender_id, actor.device_id);
     assert_eq!(message.content, "legacy chat");
     assert_eq!(s.storage.get_history("general", 50).await.unwrap().len(), 1);

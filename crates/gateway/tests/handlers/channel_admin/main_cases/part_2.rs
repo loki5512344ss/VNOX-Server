@@ -209,8 +209,8 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
         .await
         .unwrap()
         .unwrap();
-    let header = proto::PacketHeader::from_bytes(crate::net::outbound::encode(&created.data, 0)[..12].try_into().unwrap());
-    assert_eq!(header.packet_id, PacketId::ChannelCreate as u16);
+    let (packet, _) = event_packet(&created.data);
+    assert_eq!(packet, PacketId::ChannelCreate);
     assert!(
         !task.is_finished(),
         "creator socket intentionally blocked before its response"
@@ -225,8 +225,8 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
     )
     .await;
     let deleted = events.try_recv().unwrap();
-    let header = proto::PacketHeader::from_bytes(crate::net::outbound::encode(&deleted.data, 0)[..12].try_into().unwrap());
-    assert_eq!(header.packet_id, PacketId::ChannelDelete as u16);
+    let (packet, _) = event_packet(&deleted.data);
+    assert_eq!(packet, PacketId::ChannelDelete);
     crate::net::io::read_packet(&mut client).await.unwrap();
     task.await.unwrap().unwrap();
     assert!(
@@ -243,3 +243,14 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
 }
 use super::State;
 use crate::domain::storage::ChannelCache;
+fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+    let encoded = crate::net::outbound::encode(message, 0);
+    let frame = proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    let Some(proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected Legacy frame");
+    };
+    (
+        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
+        legacy.payload,
+    )
+}

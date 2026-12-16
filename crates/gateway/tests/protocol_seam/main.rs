@@ -10,12 +10,12 @@ mod golden;
 mod sink;
 
 async fn frame(peer: &mut tokio::io::DuplexStream) -> Vec<u8> {
-    let mut header = [0; 12];
-    peer.read_exact(&mut header).await.unwrap();
-    let h = PacketHeader::from_bytes(&header);
-    let mut bytes = vec![0; h.payload_length as usize];
+    let mut prefix = [0; 4];
+    peer.read_exact(&mut prefix).await.unwrap();
+    let len = u32::from_be_bytes(prefix) as usize;
+    let mut bytes = vec![0; len];
     peer.read_exact(&mut bytes).await.unwrap();
-    [header.as_slice(), &bytes].concat()
+    [prefix.as_slice(), &bytes].concat()
 }
 
 #[tokio::test]

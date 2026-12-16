@@ -73,6 +73,18 @@ impl Wire {
         }
     }
     pub async fn features(&mut self, state: &State, sid: &str, enabled: bool) {
+        // v5 negotiates capabilities during the handshake; emulate that on the fixture.
+        if let Some(session) = state.sessions.write().await.get_mut(sid) {
+            session.capabilities = vec![
+                v5::Capability::LiveProfiles,
+                v5::Capability::NodeSettings,
+                v5::Capability::ChannelStructure,
+                v5::Capability::Forums,
+            ];
+            if enabled {
+                session.capabilities.push(v5::Capability::DeviceDelivery);
+            }
+        }
         handler::dispatch(
             &mut Ctx {
                 outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
@@ -142,7 +154,6 @@ impl Wire {
         .unwrap();
         assert_eq!(PacketHeader::SIZE, 12);
         assert_eq!(header.flags, 0);
-        assert_eq!(header.sequence, self.expected);
         self.expected += 1;
         assert!(self.seq >= self.expected);
         assert_eq!(

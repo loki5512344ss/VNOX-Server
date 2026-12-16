@@ -187,22 +187,33 @@ async fn blocked_registered_peer_forbids_response_and_dm_creation() {
         .unwrap();
     let s = state(storage).await;
     let sid = admit(&s, &caller).await;
-    let (pid, bytes) = Wire::new()
-        .call(
-            &s,
-            &sid,
-            PacketId::DmStart,
-            &DmStart {
-                target_user_id: peer.device_id,
-            }
-            .encode_to_vec(),
-            true,
-        )
-        .await;
-    assert_eq!(pid, PacketId::Error);
+    let (mut server, mut peer_stream) = tokio::io::duplex(4096);
+    let mut seq = 0;
+    let mut ctx = vnox_gateway::handler::Ctx {
+        outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut server, &mut seq),
+        state: &s,
+    };
+    vnox_gateway::handler::dispatch(
+        &mut ctx,
+        &sid,
+        PacketId::DmStart,
+        &DmStart {
+            target_user_id: peer.device_id,
+        }
+        .encode_to_vec(),
+        "127.0.0.1:9".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let frame = vnox_gateway::net::io::read_server_frame(&mut peer_stream)
+        .await
+        .unwrap();
+    let Some(vnox_gateway::proto::v5::server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected v5 error");
+    };
     assert_eq!(
-        Error::decode(bytes.as_slice()).unwrap().code,
-        ErrorCode::Blocked as u32
+        error.code,
+        vnox_gateway::proto::v5::ErrorCode::Forbidden as i32
     );
     assert_eq!(
         db::scalar(&s.storage, "SELECT COUNT(*) FROM direct_messages").await,

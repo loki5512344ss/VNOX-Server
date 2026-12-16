@@ -1,8 +1,13 @@
 use super::*;
-use vnox_gateway::{domain::session, handler, net::io};
+use vnox_gateway::{
+    domain::session,
+    handler,
+    net::io,
+    proto::v5::{self, server_frame},
+};
 
 #[tokio::test]
-async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
+async fn real_session_loop_keeps_request_correlation_after_application_errors() {
     let (storage, path) = db::database().await;
     let s = state(storage).await;
     let a = db::actor(&db::account(), 160);
@@ -12,7 +17,7 @@ async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
     let running_sid = sid.clone();
     let task = tokio::spawn(async move {
         let mut rx = running.broadcast.subscribe();
-        let mut sequence = 2; // HELLO and SESSION occupied outbound 0 and 1.
+        let mut sequence = 2; // Internal counter only; never part of a v5 frame.
         let result = handler::run_session(
             &mut server,
             "127.0.0.1:9".parse().unwrap(),
@@ -24,27 +29,23 @@ async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
         .await;
         (result, sequence)
     });
-    let mut sequence = 1; // AUTH occupied inbound 0.
     let r = registration();
-    io::send_frame(
+    io::send_legacy_client(&mut peer, 1, PacketId::DeviceRequest, &r.encode_to_vec())
+        .await
+        .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 1);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected v5 CapabilityRequired error");
+    };
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::CapabilityRequired
+    );
+    io::send_legacy_client(
         &mut peer,
-        PacketId::DeviceRequest,
-        &mut sequence,
-        &r.encode_to_vec(),
-    )
-    .await
-    .unwrap();
-    let (h, b) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(h.sequence, 2);
-    assert_eq!(h.flags, 0);
-    assert_eq!(h.packet_id, PacketId::DeviceResult as u16);
-    let result = DeviceResult::decode(b.as_slice()).unwrap();
-    assert_eq!(result.request_id, r.request_id);
-    d_err(result, 2);
-    io::send_frame(
-        &mut peer,
+        2,
         PacketId::ClientFeatures,
-        &mut sequence,
         &ClientFeatures {
             node_settings: true,
             channel_structure: true,
@@ -56,58 +57,59 @@ async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
     )
     .await
     .unwrap();
+    s.sessions.write().await.get_mut(&sid).unwrap().capabilities =
+        vec![v5::Capability::DeviceDelivery];
     let mut malformed = vec![10, 36];
     let id = db::account();
     malformed.extend(id.as_bytes());
     malformed.extend([18, 255]);
-    io::send_frame(
-        &mut peer,
-        PacketId::DeviceRequest,
-        &mut sequence,
-        &malformed,
-    )
-    .await
-    .unwrap();
-    let (h, b) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(h.sequence, 3);
-    assert_eq!(h.packet_id, PacketId::DeviceResult as u16);
-    let result = DeviceResult::decode(b.as_slice()).unwrap();
-    assert_eq!(result.request_id, id);
-    d_err(result, 1);
-    io::send_frame(
-        &mut peer,
-        PacketId::DeviceRequest,
-        &mut sequence,
-        &r.encode_to_vec(),
-    )
-    .await
-    .unwrap();
-    let (h, b) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(h.sequence, 4);
-    d_ok(DeviceResult::decode(b.as_slice()).unwrap());
-    io::send_frame(&mut peer, PacketId::OpaqueBlobResult, &mut sequence, &[])
+    io::send_legacy_client(&mut peer, 3, PacketId::DeviceRequest, &malformed)
         .await
         .unwrap();
-    let (h, b) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(h.sequence, 5);
-    assert_eq!(h.packet_id, PacketId::Error as u16);
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 3);
+    let Some(server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected Legacy DeviceResult");
+    };
+    assert_eq!(legacy.packet_id, PacketId::DeviceResult as u32);
+    let result = DeviceResult::decode(legacy.payload.as_slice()).unwrap();
+    assert_eq!(result.request_id, id);
+    d_err(result, 1);
+    io::send_legacy_client(&mut peer, 4, PacketId::DeviceRequest, &r.encode_to_vec())
+        .await
+        .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 4);
+    let Some(server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected Legacy DeviceResult");
+    };
+    d_ok(DeviceResult::decode(legacy.payload.as_slice()).unwrap());
+    io::send_legacy_client(&mut peer, 5, PacketId::OpaqueBlobResult, &[])
+        .await
+        .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 5);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected v5 Error frame");
+    };
     assert_eq!(
-        ErrorPayload::decode(b.as_slice()).unwrap().code,
-        ErrorCode::InvalidPacket as u32
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::InvalidRequest
     );
-    io::send_frame(
+    io::send_legacy_client(
         &mut peer,
+        6,
         PacketId::Ping,
-        &mut sequence,
         &PingPayload { timestamp: 99 }.encode_to_vec(),
     )
     .await
     .unwrap();
-    let (h, b) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(h.sequence, 6);
-    assert_eq!(h.flags, 0);
-    assert_eq!(h.packet_id, PacketId::Pong as u16);
-    assert_eq!(PongPayload::decode(b.as_slice()).unwrap().timestamp, 99);
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 6);
+    let Some(server_frame::Body::Pong(pong)) = frame.body else {
+        panic!("expected v5 Pong frame");
+    };
+    assert_eq!(pong.timestamp, 99);
     assert!(
         session::get(&s.sessions, &sid)
             .await
@@ -115,7 +117,7 @@ async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
             .client_features
             .lnex_phase1
     );
-    io::send_frame(&mut peer, PacketId::Disconnect, &mut sequence, &[])
+    io::send_legacy_client(&mut peer, 7, PacketId::Disconnect, &[])
         .await
         .unwrap();
     let (result, last) = task.await.unwrap();

@@ -106,8 +106,12 @@ pub(super) fn visible_kind(
 ) -> bool {
     use crate::domain::channels::ChannelKind;
     match kind {
-        ChannelKind::Category => session.client_features.channel_structure,
-        ChannelKind::Forum => session.client_features.forums,
+        ChannelKind::Category => session
+            .capabilities
+            .contains(&crate::proto::v5::Capability::ChannelStructure),
+        ChannelKind::Forum => session
+            .capabilities
+            .contains(&crate::proto::v5::Capability::Forums),
         ChannelKind::Text | ChannelKind::Voice => true,
     }
 }

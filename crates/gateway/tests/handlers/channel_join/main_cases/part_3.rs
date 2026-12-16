@@ -121,9 +121,7 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
     assert!(
         notifications.iter().any(
             |event| event.target_session_id.as_deref() == Some(&owner_sid)
-                && crate::proto::PacketHeader::from_bytes(crate::net::outbound::encode(&event.data, 0)[..12].try_into().unwrap())
-                    .packet_id
-                    == PacketId::ChannelEdit as u16
+                && event_packet(&event.data).0 == PacketId::ChannelEdit
         )
     );
     assert!(

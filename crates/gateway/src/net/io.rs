@@ -1,13 +1,81 @@
-//! LNEx v4 TCP framing. Frames are written directly into the TLS 1.3 stream, so there is
-//! no per frame encryption: the 12 byte header is followed by the protobuf payload and
-//! `flags` must be zero on the control plane.
-use anyhow::Result;
+//! LNEx v5 control framing: a 4-byte big-endian length followed by one protobuf
+//! `ClientFrame` or `ServerFrame`. There are no flags, packet ids or sequence numbers on
+//! the wire; old packets travel inside the temporary `LegacyPacket` body.
+use anyhow::{Context, Result};
+use prost::Message;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::proto::{ErrorCode, ErrorPayload, PacketHeader, PacketId, encode_packet, to_payload};
+use crate::proto::{
+    ErrorCode, ErrorPayload, PacketHeader, PacketId, PongPayload,
+    v5::{self, ClientFrame, ServerFrame, client_frame, server_frame},
+};
 
-const MAX_PAYLOAD: u32 = 4 * 1024 * 1024;
+const MAX_PAYLOAD: u32 = v5::frame::MAX_FRAME_LEN;
 
+/// Write one 4-byte length prefixed protobuf body.
+pub async fn write_frame(stream: &mut (impl AsyncWrite + Unpin), body: &[u8]) -> Result<()> {
+    let data = v5::frame::encode_frame(body)?;
+    stream.write_all(&data).await?;
+    Ok(())
+}
+
+/// Read one frame, validating the announced length before reading or allocating its body.
+pub async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
+    let mut prefix = [0u8; 4];
+    stream
+        .read_exact(&mut prefix)
+        .await
+        .context("connection closed before frame length")?;
+    let len = v5::frame::parse_frame_len(prefix)?;
+    let mut body = vec![0u8; len];
+    stream
+        .read_exact(&mut body)
+        .await
+        .context("connection closed inside frame")?;
+    Ok(body)
+}
+
+pub async fn read_client_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<ClientFrame> {
+    let body = read_frame(stream).await?;
+    ClientFrame::decode(body.as_slice()).context("invalid ClientFrame")
+}
+
+pub async fn send_client_frame(
+    stream: &mut (impl AsyncWrite + Unpin),
+    frame: &ClientFrame,
+) -> Result<()> {
+    write_frame(stream, &frame.encode_to_vec()).await
+}
+
+pub async fn read_server_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<ServerFrame> {
+    let body = read_frame(stream).await?;
+    ServerFrame::decode(body.as_slice()).context("invalid ServerFrame")
+}
+
+pub async fn send_server_frame(
+    stream: &mut (impl AsyncWrite + Unpin),
+    frame: &ServerFrame,
+) -> Result<()> {
+    write_frame(stream, &frame.encode_to_vec()).await
+}
+
+/// Send one v5 `Error` frame.
+pub async fn send_error(
+    stream: &mut (impl AsyncWrite + Unpin),
+    request_id: u64,
+    error: v5::Error,
+) -> Result<()> {
+    send_server_frame(
+        stream,
+        &ServerFrame {
+            request_id,
+            body: Some(server_frame::Body::Error(error)),
+        },
+    )
+    .await
+}
+
+/// Compatibility helper: send a legacy packet inside a v5 `ServerFrame` (push id 0).
 pub async fn send_packet(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     id: PacketId,
@@ -19,49 +87,18 @@ pub async fn send_packet(
         "payload too large: {}",
         payload.len()
     );
-    let data = encode_packet(id, *seq, payload);
-    *seq = seq.wrapping_add(1);
-    stream.write_all(&data).await?;
-    Ok(())
-}
-
-pub async fn send_error(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    seq: &mut u32,
-    code: ErrorCode,
-    msg: &str,
-) -> Result<()> {
-    let p = ErrorPayload {
-        code: code as u32,
-        message: msg.into(),
+    let frame = ServerFrame {
+        request_id: 0,
+        body: Some(server_frame::Body::Legacy(v5::LegacyPacket {
+            packet_id: id as u32,
+            payload: payload.to_vec(),
+        })),
     };
-    debug_assert!(ErrorCode::from_u32(p.code).is_some());
-    send_packet(stream, PacketId::Error, seq, &to_payload(&p)).await
+    *seq = seq.wrapping_add(1);
+    send_server_frame(stream, &frame).await
 }
 
-/// Read one frame during the handshake (strictly `flags == 0`).
-pub async fn read_packet(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-) -> Result<(PacketHeader, Vec<u8>)> {
-    let mut buf = [0u8; PacketHeader::SIZE];
-    stream.read_exact(&mut buf).await?;
-    let hdr = PacketHeader::from_bytes(&buf);
-    anyhow::ensure!(
-        hdr.flags == 0,
-        "unsupported packet flags: 0x{:04X}",
-        hdr.flags
-    );
-    if hdr.payload_length > MAX_PAYLOAD {
-        return Err(anyhow::anyhow!("payload too large: {}", hdr.payload_length));
-    }
-    let mut payload = vec![0u8; hdr.payload_length as usize];
-    if !payload.is_empty() {
-        stream.read_exact(&mut payload).await?;
-    }
-    Ok((hdr, payload))
-}
-
-/// Send one session frame. The sequence number never wraps inside a connection.
+/// Send one session frame. The sequence counter is internal only and never put on the wire.
 pub async fn send_frame(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     id: PacketId,
@@ -72,7 +109,82 @@ pub async fn send_frame(
     send_packet(stream, id, seq, payload).await
 }
 
-/// Forward a pre-encoded broadcast packet (`header || payload`) re-sequenced for this session.
+/// Send one v5 frame with an explicit request id (the connection layer uses this for
+/// answers and pushes).
+pub async fn send_server_message(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    request_id: u64,
+    id: PacketId,
+    payload: &[u8],
+) -> Result<()> {
+    anyhow::ensure!(
+        payload.len() <= MAX_PAYLOAD as usize,
+        "payload too large: {}",
+        payload.len()
+    );
+    send_server_frame(
+        stream,
+        &ServerFrame {
+            request_id,
+            body: Some(server_frame::Body::Legacy(v5::LegacyPacket {
+                packet_id: id as u32,
+                payload: payload.to_vec(),
+            })),
+        },
+    )
+    .await
+}
+
+/// Compatibility: read a v5 `ServerFrame` and expose its legacy body as the old header.
+pub async fn read_packet(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+) -> Result<(PacketHeader, Vec<u8>)> {
+    let frame = read_server_frame(stream).await?;
+    let (packet_id, payload) = match frame.body.context("empty ServerFrame")? {
+        server_frame::Body::Legacy(legacy) => {
+            let id = u16::try_from(legacy.packet_id).context("packet id out of range")?;
+            (id, legacy.payload)
+        }
+        server_frame::Body::Pong(pong) => (
+            PacketId::Pong as u16,
+            PongPayload {
+                timestamp: pong.timestamp,
+            }
+            .encode_to_vec(),
+        ),
+        server_frame::Body::Error(error) => {
+            (PacketId::Error as u16, legacy_error(&error).encode_to_vec())
+        }
+        other => anyhow::bail!("unsupported server frame body: {other:?}"),
+    };
+    let header = PacketHeader {
+        packet_id,
+        flags: 0,
+        sequence: 0,
+        payload_length: payload.len() as u32,
+    };
+    Ok((header, payload))
+}
+
+fn legacy_error(error: &v5::Error) -> ErrorPayload {
+    let code = match v5::codes::error_code_or_internal(error.code) {
+        v5::ErrorCode::UnsupportedVersion => ErrorCode::VersionMismatch,
+        v5::ErrorCode::AuthFailed => ErrorCode::AuthFailed,
+        v5::ErrorCode::SessionExpired => ErrorCode::SessionExpired,
+        v5::ErrorCode::Forbidden => ErrorCode::PermissionDenied,
+        v5::ErrorCode::NotFound => ErrorCode::ChannelNotFound,
+        v5::ErrorCode::RateLimited => ErrorCode::RateLimited,
+        v5::ErrorCode::InvalidRequest => ErrorCode::InvalidPacket,
+        v5::ErrorCode::Unavailable => ErrorCode::NodeUnavailable,
+        _ => ErrorCode::Internal,
+    };
+    ErrorPayload {
+        code: code as u32,
+        message: error.message.clone(),
+    }
+}
+
+/// Compatibility: forward a pre-encoded v4 packet (`header || payload`) as a legacy frame.
 pub async fn deliver_frame(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     seq: &mut u32,
@@ -91,63 +203,89 @@ pub async fn deliver_frame(
     send_frame(stream, pid, seq, &raw_data[PacketHeader::SIZE..]).await
 }
 
-/// Incremental framing state survives cancellation by broadcast delivery.
+/// Incremental v5 frame reader. State survives cancellation by broadcast delivery; the
+/// length is validated as soon as the four prefix bytes are available.
+#[derive(Default)]
 pub struct FrameReader {
     bytes: Vec<u8>,
-    expected_sequence: u32,
-}
-impl Default for FrameReader {
-    fn default() -> Self {
-        Self {
-            bytes: Vec::new(),
-            // The client AUTH used sequence 0, the first session frame is 1.
-            expected_sequence: 1,
-        }
-    }
 }
 impl FrameReader {
-    pub async fn read(
-        &mut self,
-        stream: &mut (impl AsyncRead + Unpin),
-    ) -> Result<(PacketHeader, Vec<u8>)> {
+    pub async fn read(&mut self, stream: &mut (impl AsyncRead + Unpin)) -> Result<ClientFrame> {
         loop {
-            let needed = if self.bytes.len() < PacketHeader::SIZE {
-                PacketHeader::SIZE
+            if self.bytes.len() >= 4 {
+                let prefix: [u8; 4] = self.bytes[..4]
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("short frame prefix"))?;
+                let len = v5::frame::parse_frame_len(prefix)?;
+                let needed = 4 + len;
+                if self.bytes.len() == needed {
+                    let body = self.bytes[4..].to_vec();
+                    self.bytes.clear();
+                    return ClientFrame::decode(body.as_slice()).context("invalid ClientFrame");
+                }
+                let mut chunk = [0u8; 8192];
+                let limit = (needed - self.bytes.len()).min(chunk.len());
+                let count = stream.read(&mut chunk[..limit]).await?;
+                anyhow::ensure!(count > 0, "connection closed during frame");
+                self.bytes.extend_from_slice(&chunk[..count]);
             } else {
-                let header: [u8; PacketHeader::SIZE] = self.bytes[..PacketHeader::SIZE]
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("short header"))?;
-                let hdr = PacketHeader::from_bytes(&header);
-                anyhow::ensure!(hdr.flags == 0, "unsupported frame flags");
-                anyhow::ensure!(
-                    hdr.payload_length <= MAX_PAYLOAD,
-                    "payload too large: {}",
-                    hdr.payload_length
-                );
-                anyhow::ensure!(
-                    hdr.sequence == self.expected_sequence && hdr.sequence < u32::MAX,
-                    "invalid packet sequence"
-                );
-                PacketHeader::SIZE + hdr.payload_length as usize
-            };
-            if self.bytes.len() == needed && self.bytes.len() >= PacketHeader::SIZE {
-                let header: [u8; PacketHeader::SIZE] = self.bytes[..PacketHeader::SIZE]
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("short header"))?;
-                let hdr = PacketHeader::from_bytes(&header);
-                let payload = self.bytes[PacketHeader::SIZE..].to_vec();
-                self.bytes.clear();
-                self.expected_sequence += 1;
-                return Ok((hdr, payload));
+                let mut chunk = [0u8; 4];
+                let limit = 4 - self.bytes.len();
+                let count = stream.read(&mut chunk[..limit]).await?;
+                anyhow::ensure!(count > 0, "connection closed during frame");
+                self.bytes.extend_from_slice(&chunk[..count]);
             }
-            let mut chunk = [0u8; 8192];
-            let limit = (needed - self.bytes.len()).min(chunk.len());
-            let count = stream.read(&mut chunk[..limit]).await?;
-            anyhow::ensure!(count > 0, "connection closed during frame");
-            self.bytes.extend_from_slice(&chunk[..count]);
         }
     }
 }
+
+/// Encode a v4 error payload body into a v5 `Error` frame (used by the legacy plaintext
+/// rejection path).
+pub fn v5_error_from_v4(error: &ErrorPayload) -> v5::Error {
+    let code = ErrorCode::from_u32(error.code)
+        .map(v5::codes::from_v4)
+        .unwrap_or(v5::ErrorCode::Internal);
+    v5::Error {
+        code: code as i32,
+        message: error.message.clone(),
+        ..Default::default()
+    }
+}
+
+/// Legacy converter used by `reject_legacy`: unsupported pre-TLS peers get an explicit
+/// v5 `UNSUPPORTED_VERSION` error with the advertised protocol range.
+pub fn unsupported_version_error(message: &str) -> v5::Error {
+    v5::Error {
+        code: v5::ErrorCode::UnsupportedVersion as i32,
+        message: message.into(),
+        retry_after_ms: 0,
+        protocol_min: 5,
+        protocol_max: 5,
+    }
+}
+
+/// Encode a legacy packet as a v5 client frame with a nonzero request id (test helper).
+#[allow(dead_code, reason = "kept for compatibility with legacy wire tests")]
+pub fn legacy_client_frame(request_id: u64, id: PacketId, payload: &[u8]) -> ClientFrame {
+    ClientFrame {
+        request_id,
+        body: Some(client_frame::Body::Legacy(v5::LegacyPacket {
+            packet_id: id as u32,
+            payload: payload.to_vec(),
+        })),
+    }
+}
+
+/// Send a legacy client packet in a v5 frame for old session-loop tests.
+pub async fn send_legacy_client(
+    stream: &mut (impl AsyncWrite + Unpin),
+    request_id: u64,
+    id: PacketId,
+    payload: &[u8],
+) -> Result<()> {
+    send_client_frame(stream, &legacy_client_frame(request_id, id, payload)).await
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/net/net_io.rs"]
 mod reader_tests;

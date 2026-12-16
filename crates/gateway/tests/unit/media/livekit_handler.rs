@@ -12,10 +12,9 @@ use crate::{
         outbound::{MessageSink, ServerMessage},
         state::State,
     },
-    proto::{ClientFeatures, MediaSessionRequest, media_session_result},
+    proto::v5::Capability,
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use prost::Message;
 use serde::Deserialize;
 use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 
@@ -97,9 +96,10 @@ async fn admit_voice(state: &State, sid: &str, negotiated: bool) {
     {
         let mut sessions = state.sessions.write().await;
         let s = sessions.get_mut(sid).unwrap();
-        s.client_features = ClientFeatures {
-            livekit_voice_v1: negotiated,
-            ..Default::default()
+        s.capabilities = if negotiated {
+            vec![Capability::LivekitVoice]
+        } else {
+            Vec::new()
         };
         s.voice_channel_id = Some("chan-1".into());
     }
@@ -170,7 +170,7 @@ async fn answers_not_supported_without_livekit_config() {
     let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
         panic!("expected an error outcome");
     };
-    assert_eq!(e.code, ERR_NOT_SUPPORTED);
+    assert_eq!(e.code, legacy_code(ERR_NOT_SUPPORTED));
 }
 
 #[tokio::test]
@@ -181,7 +181,7 @@ async fn requires_negotiated_client_capability() {
     let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
         panic!("expected an error outcome");
     };
-    assert_eq!(e.code, ERR_CAPABILITY_REQUIRED);
+    assert_eq!(e.code, legacy_code(ERR_CAPABILITY_REQUIRED));
 }
 
 #[tokio::test]
@@ -192,7 +192,7 @@ async fn rejects_requests_for_a_voice_channel_the_session_has_not_joined() {
     let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
         panic!("expected an error outcome");
     };
-    assert_eq!(e.code, ERR_NOT_FOUND);
+    assert_eq!(e.code, legacy_code(ERR_NOT_FOUND));
 }
 
 #[tokio::test]
@@ -202,17 +202,14 @@ async fn rejects_when_not_in_the_joined_voice_channel() {
     // never joined the voice channel.
     {
         let mut sessions = state.sessions.write().await;
-        sessions.get_mut(&sid).unwrap().client_features = ClientFeatures {
-            livekit_voice_v1: true,
-            ..Default::default()
-        };
+        sessions.get_mut(&sid).unwrap().capabilities = vec![Capability::LivekitVoice];
     }
     channels::create(&state.channels, "chan-1", "Voice", ChannelKind::Voice, None).await;
     let result = result_of(request(&state, &sid, "chan-1").await);
     let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
         panic!("expected an error outcome");
     };
-    assert_eq!(e.code, ERR_FORBIDDEN);
+    assert_eq!(e.code, legacy_code(ERR_FORBIDDEN));
 }
 
 #[tokio::test]

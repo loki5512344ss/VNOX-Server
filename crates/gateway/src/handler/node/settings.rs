@@ -47,7 +47,10 @@ pub async fn handle(
     };
     let reject = if request.request_id.is_empty() || request.request_id.len() > 128 {
         Some((proto::ErrorCode::InvalidPacket, "request_id is required"))
-    } else if !session.client_features.node_settings {
+    } else if !session
+        .capabilities
+        .contains(&crate::proto::v5::Capability::NodeSettings)
+    {
         Some((
             proto::ErrorCode::InvalidPacket,
             "node settings capability was not negotiated",
@@ -87,7 +90,12 @@ pub async fn handle(
             .read()
             .await
             .values()
-            .filter(|session| session.session_id != sid && session.client_features.node_settings)
+            .filter(|session| {
+                session.session_id != sid
+                    && session
+                        .capabilities
+                        .contains(&crate::proto::v5::Capability::NodeSettings)
+            })
             .map(|session| session.session_id.clone())
             .collect();
         for recipient in recipients {

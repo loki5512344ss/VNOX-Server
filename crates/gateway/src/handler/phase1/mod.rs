@@ -39,7 +39,10 @@ async fn actor<S: crate::net::outbound::MessageSink>(
     let s = session::get(&ctx.state.sessions, sid)
         .await
         .ok_or_else(|| error(3))?;
-    if !s.client_features.lnex_phase1 {
+    if !s
+        .capabilities
+        .contains(&crate::proto::v5::Capability::DeviceDelivery)
+    {
         return Err(error(2));
     }
     if !ctx.state.rate_limiter.try_consume(sid) {

@@ -24,7 +24,7 @@ async fn typed_legacy_packets_keep_their_historical_ids_and_bodies() {
     .unwrap();
     assert_eq!(
         hex::encode(frame(&mut peer).await),
-        "0071000000000003000000030a0164"
+        "000000097a07087112030a0164"
     );
     sink.send(ServerMessage::MessageEdit(ChatMessagePayload {
         content: "edited".into(),
@@ -34,7 +34,7 @@ async fn typed_legacy_packets_keep_their_historical_ids_and_bodies() {
     .unwrap();
     assert_eq!(
         hex::encode(frame(&mut peer).await),
-        "0068000000000004000000082206656469746564"
+        "0000000e7a0c086812082206656469746564"
     );
 }
 
@@ -53,7 +53,7 @@ async fn typed_sink_preserves_bytes_and_waits_for_socket_capacity() {
         );
         let (result, bytes) = tokio::join!(send, frame(&mut peer));
         result.unwrap();
-        assert_eq!(hex::encode(bytes), "000500000000000200000002082a");
+        assert_eq!(hex::encode(bytes), "000000041202082a");
     }
     assert_eq!(seq, 3);
 }

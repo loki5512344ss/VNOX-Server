@@ -72,8 +72,13 @@ pub async fn may_deliver_metadata(
     };
     let guild = match message {
         crate::net::outbound::ServerMessage::ChannelCreate(message) => {
-            if (message.kind == "category" && !recipient_session.client_features.channel_structure)
-                || (message.kind == "forum" && !recipient_session.client_features.forums)
+            use crate::proto::v5::Capability;
+            if (message.kind == "category"
+                && !recipient_session
+                    .capabilities
+                    .contains(&Capability::ChannelStructure))
+                || (message.kind == "forum"
+                    && !recipient_session.capabilities.contains(&Capability::Forums))
             {
                 return false;
             }

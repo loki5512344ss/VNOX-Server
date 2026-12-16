@@ -37,7 +37,10 @@ async fn authorize(
     channel: &Channel,
     posting: bool,
 ) -> Result<std::result::Result<(), Rejection>> {
-    if !session.client_features.forums {
+    if !session
+        .capabilities
+        .contains(&crate::proto::v5::Capability::Forums)
+    {
         return Ok(Err(invalid("forum support was not negotiated")));
     }
     if channel.kind != ChannelKind::Forum

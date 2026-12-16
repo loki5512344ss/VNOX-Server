@@ -23,12 +23,8 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
     )
     .await
     .unwrap();
-    let mut first = [0u8; 12];
-    peer.read_exact(&mut first).await.unwrap();
-    assert_eq!(
-        u16::from_be_bytes(first[..2].try_into().unwrap()),
-        PacketId::ChatHistory as u16
-    );
+    let (header, _) = io::read_packet(&mut peer).await.unwrap();
+    assert_eq!(header.packet_id, PacketId::ChatHistory as u16);
     assert_eq!(seq, 3);
 
     super::super::leave(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq), &sid, "general", &state)
@@ -199,9 +195,9 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
     assert_eq!(owner.avatar_url, "/v1/avatars/owner-hash");
 
     let event = events.try_recv().unwrap();
-    let header = crate::proto::PacketHeader::from_bytes(crate::net::outbound::encode(&event.data, 0)[..12].try_into().unwrap());
-    assert_eq!(header.packet_id, PacketId::UserJoin as u16);
-    let friend_join = UserJoinPayload::decode(&crate::net::outbound::encode(&event.data, 0)[12..]).unwrap();
+    let (packet, payload) = event_packet(&event.data);
+    assert_eq!(packet, PacketId::UserJoin);
+    let friend_join = UserJoinPayload::decode(payload.as_slice()).unwrap();
     assert_eq!(friend_join.account_id, "friend-account");
     assert_eq!(friend_join.user_id, "friend-device");
     assert_eq!(friend_join.nickname, "Friend Name");
@@ -212,3 +208,16 @@ use super::{
     broadcast_leave, channels, join, session, set_channel,
 };
 use crate::{net::io, proto::{PacketId, to_payload}};
+fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+    let encoded = crate::net::outbound::encode(message, 0);
+    let frame =
+        <crate::proto::v5::ServerFrame as prost::Message>::decode(&encoded[4..]).unwrap();
+    let Some(crate::proto::v5::server_frame::Body::Legacy(legacy)) = frame.body
+    else {
+        panic!("expected Legacy frame");
+    };
+    (
+        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
+        legacy.payload,
+    )
+}

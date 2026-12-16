@@ -43,18 +43,27 @@ pub fn from_phase1(value: i32) -> ErrorCode {
 /// Capabilities present in both lists, ascending, without duplicates. Unknown and
 /// unspecified values are ignored and never echoed.
 pub fn negotiate(offered: &[i32], wanted: &[i32]) -> Vec<Capability> {
-    let known = |list: &[i32]| -> Vec<Capability> {
-        list.iter()
-            .filter_map(|v| Capability::try_from(*v).ok())
-            .filter(|c| *c != Capability::Unspecified)
-            .collect()
-    };
-    let offered = known(offered);
-    let mut agreed: Vec<Capability> = known(wanted)
+    let offered = known_capabilities(offered);
+    let mut agreed: Vec<Capability> = known_capabilities(wanted)
         .into_iter()
         .filter(|c| offered.contains(c))
         .collect();
     agreed.sort_by_key(|c| *c as i32);
     agreed.dedup();
     agreed
+}
+
+/// Known, specified capabilities from raw wire numbers, in wire order. Unknown and
+/// unspecified values are dropped.
+pub fn known_capabilities(values: &[i32]) -> Vec<Capability> {
+    values
+        .iter()
+        .filter_map(|v| Capability::try_from(*v).ok())
+        .filter(|c| *c != Capability::Unspecified)
+        .collect()
+}
+
+/// Wire numbers of the given capabilities.
+pub fn capability_numbers(caps: &[Capability]) -> Vec<i32> {
+    caps.iter().map(|c| *c as i32).collect()
 }

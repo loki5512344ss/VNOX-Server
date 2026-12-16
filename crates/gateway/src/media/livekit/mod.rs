@@ -30,19 +30,37 @@ pub mod token;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const MAX_REQUEST_ID: usize = 128;
 const MAX_CHANNEL_ID: usize = 128;
-// Phase1ErrorCode values (protocol/lnex.proto).
-const ERR_INVALID_REQUEST: i32 = 1;
-const ERR_CAPABILITY_REQUIRED: i32 = 2;
-const ERR_UNAUTHORIZED: i32 = 3;
-const ERR_FORBIDDEN: i32 = 5;
-const ERR_NOT_FOUND: i32 = 6;
-const ERR_RATE_LIMITED: i32 = 10;
-const ERR_INTERNAL: i32 = 11;
-const ERR_NOT_SUPPORTED: i32 = 12;
+// Error vocabulary is the single v5 ErrorCode enum (legacy result bodies still carry
+// the numeric Phase1ErrorCode; the conversion lives here at the handler boundary).
+use crate::proto::v5::ErrorCode;
+const ERR_INVALID_REQUEST: ErrorCode = ErrorCode::InvalidRequest;
+const ERR_CAPABILITY_REQUIRED: ErrorCode = ErrorCode::CapabilityRequired;
+const ERR_UNAUTHORIZED: ErrorCode = ErrorCode::AuthFailed;
+const ERR_FORBIDDEN: ErrorCode = ErrorCode::Forbidden;
+const ERR_NOT_FOUND: ErrorCode = ErrorCode::NotFound;
+const ERR_RATE_LIMITED: ErrorCode = ErrorCode::RateLimited;
+const ERR_INTERNAL: ErrorCode = ErrorCode::Internal;
+const ERR_NOT_SUPPORTED: ErrorCode = ErrorCode::NotSupported;
 
-fn error(code: i32, message: &str) -> Phase1Error {
+fn legacy_code(code: ErrorCode) -> i32 {
+    match code {
+        ErrorCode::Unspecified => 0,
+        ErrorCode::InvalidRequest => 1,
+        ErrorCode::CapabilityRequired => 2,
+        ErrorCode::AuthFailed => 3,
+        ErrorCode::Forbidden => 5,
+        ErrorCode::NotFound => 6,
+        ErrorCode::Conflict => 7,
+        ErrorCode::QuotaExceeded => 9,
+        ErrorCode::RateLimited => 10,
+        ErrorCode::NotSupported => 12,
+        _ => 11,
+    }
+}
+
+fn error(code: ErrorCode, message: &str) -> Phase1Error {
     Phase1Error {
-        code,
+        code: legacy_code(code),
         message: message.into(),
     }
 }
@@ -95,7 +113,10 @@ async fn run<S: crate::net::outbound::MessageSink>(
     let sess = session::get(&ctx.state.sessions, session_id)
         .await
         .ok_or_else(|| error(ERR_UNAUTHORIZED, "unknown session"))?;
-    if !sess.client_features.livekit_voice_v1 {
+    if !sess
+        .capabilities
+        .contains(&crate::proto::v5::Capability::LivekitVoice)
+    {
         return Err(error(
             ERR_CAPABILITY_REQUIRED,
             "livekit_voice_v1 was not negotiated",

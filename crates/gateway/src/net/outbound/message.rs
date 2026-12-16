@@ -20,6 +20,46 @@ macro_rules! messages {
                     Self::DmReadAck => (PacketId::DmReadAck, b"{}".to_vec()),
                 }
             }
+
+            /// Convert a typed message into its v5 envelope. Errors and Pong use their new
+            /// v5 bodies; all not yet migrated messages travel in the temporary LegacyPacket.
+            pub(crate) fn server_frame(&self, request_id: u64) -> crate::proto::v5::ServerFrame {
+                use crate::proto::v5;
+                use crate::proto::v5::server_frame::Body;
+                match self {
+                    Self::Pong(pong) => v5::ServerFrame {
+                        request_id,
+                        body: Some(Body::Pong(v5::Pong {
+                            timestamp: pong.timestamp,
+                        })),
+                    },
+                    Self::Error(error) => {
+                        let code = crate::proto::ErrorCode::from_u32(error.code)
+                            .map(v5::codes::from_v4)
+                            .unwrap_or(v5::ErrorCode::Internal);
+                        v5::ServerFrame {
+                            request_id,
+                            body: Some(Body::Error(v5::Error {
+                                code: code as i32,
+                                message: error.message.chars().take(256).collect(),
+                                retry_after_ms: 0,
+                                protocol_min: 0,
+                                protocol_max: 0,
+                            })),
+                        }
+                    }
+                    _ => {
+                        let (id, payload) = self.payload();
+                        v5::ServerFrame {
+                            request_id,
+                            body: Some(Body::Legacy(v5::LegacyPacket {
+                                packet_id: id as u32,
+                                payload,
+                            })),
+                        }
+                    }
+                }
+            }
         }
     };
 }

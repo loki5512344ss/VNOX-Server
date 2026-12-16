@@ -70,10 +70,18 @@ fn proof(key: &[u8; 32], issued: i64, name: &str, avatar: &str) -> Vec<u8> {
     account::tests::sign(claims)
 }
 fn packet(msg: &BroadcastMsg) -> PacketId {
-    PacketId::from_u16(
-        crate::proto::PacketHeader::from_bytes(crate::net::outbound::encode(&msg.data, 0)[..12].try_into().unwrap()).packet_id,
+    event_packet(&msg.data).0
+}
+fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+    let encoded = crate::net::outbound::encode(message, 0);
+    let frame = proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    let Some(proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected Legacy frame");
+    };
+    (
+        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
+        legacy.payload,
     )
-    .unwrap()
 }
 
 #[tokio::test]
@@ -207,7 +215,8 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let join = std::iter::from_fn(|| events.try_recv().ok())
         .find(|e| packet(e) == PacketId::UserJoin)
         .unwrap();
-    let join = proto::UserJoin::decode(&crate::net::outbound::encode(&join.data, 0)[12..]).unwrap();
+    let (_, join_payload) = event_packet(&join.data);
+    let join = proto::UserJoin::decode(join_payload.as_slice()).unwrap();
     assert_eq!(join.nickname, "Newest Name");
     assert_eq!(join.avatar_url, "/v1/avatars/newest");
     assert_eq!(state.sessions.read().await.len(), 3);

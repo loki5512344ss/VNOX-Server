@@ -1,18 +1,14 @@
-use super::{
-    AuthPayload, HelloPayload, LNEX_VERSION, PacketId, SessionPayload, State,
-    client_auth_transcript, io, proto, run, server_hello_transcript, session, to_payload,
+use super::{LNEX_VERSION, PROTOCOL_MAX, PROTOCOL_MIN, State, io, run, session};
+use std::sync::{Arc, atomic::AtomicUsize};
+use tokio::io::DuplexStream;
+use vnox_proto::v5::{
+    self, Capability, ClientAuth, ClientFrame, ServerHello,
+    client_frame::Body as ClientBody,
+    server_frame::Body as ServerBody,
+    transcript::{ClientAuthFields, ServerHelloFields, client_transcript, server_transcript},
 };
 
-use ed25519_dalek::{Signer, SigningKey};
-use std::sync::{Arc, atomic::AtomicUsize};
-use tokio::io::{AsyncWriteExt, DuplexStream};
-
-mod legacy_wire {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/unit/phase1/phase1_legacy_wire.rs"
-    ));
-}
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 
 async fn state() -> State {
     let storage = crate::domain::storage::Storage::connect_sqlite(":memory:")
@@ -40,72 +36,107 @@ async fn state() -> State {
     )
 }
 
-/// Minimal client: reads HELLO, signs AUTH over `client_binding`, sends it.
+fn offered_caps() -> Vec<Capability> {
+    vec![
+        Capability::LiveProfiles,
+        Capability::NodeSettings,
+        Capability::ChannelStructure,
+        Capability::Forums,
+        Capability::DeviceDelivery,
+    ]
+}
+
+fn hello_fields<'a>(hello: &'a ServerHello, caps: &'a [Capability]) -> ServerHelloFields<'a> {
+    ServerHelloFields {
+        protocol_min: hello.protocol_min,
+        protocol_max: hello.protocol_max,
+        capabilities: caps,
+        node_name: &hello.node_name,
+        private_mode: hello.private_mode,
+        server_pubkey: &hello.server_pubkey,
+        challenge: &hello.challenge,
+    }
+}
+
+/// Minimal client: reads ServerHello, signs ClientAuth over `client_binding`, sends it.
 async fn client_auth(
     peer: &mut DuplexStream,
     client_binding: &[u8],
-    version: &str,
-) -> HelloPayload {
-    let (hdr, payload) = io::read_packet(peer).await.unwrap();
-    assert_eq!(hdr.packet_id, PacketId::Hello as u16);
-    let hello = HelloPayload::decode(payload.as_slice()).unwrap();
-    let key = SigningKey::generate(&mut rand::rng());
-    let mut auth = legacy_wire::LegacyAuth {
-        client_pubkey: key.verifying_key().to_bytes().to_vec(),
-        nickname: "tester".into(),
-        lnex_version: version.into(),
-        signature: Vec::new(),
-        account_proof: crate::domain::account::tests::proof(
-            &key.verifying_key().to_bytes(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64,
-        ),
+    version: u32,
+    caps: &[Capability],
+) -> ServerHello {
+    let frame = io::read_server_frame(peer).await.unwrap();
+    assert_eq!(frame.request_id, 0);
+    let Some(ServerBody::ServerHello(hello)) = frame.body else {
+        panic!("expected ServerHello");
     };
-    let transcript = client_auth_transcript(client_binding, &payload, &auth.encode_to_vec());
-    auth.signature = key.sign(&transcript).to_bytes().to_vec();
-    assert_eq!(
-        AuthPayload::decode(auth.encode_to_vec().as_slice())
-            .unwrap()
-            .encode_to_vec(),
-        auth.encode_to_vec()
+    let key = SigningKey::generate(&mut rand::rng());
+    let pubkey = key.verifying_key().to_bytes();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let proof = crate::domain::account::tests::proof(&pubkey, now);
+    let fields = ClientAuthFields {
+        protocol_version: version,
+        capabilities: caps,
+        client_pubkey: &pubkey,
+        nickname: "tester",
+        account_proof: &proof,
+    };
+    let transcript = client_transcript(
+        client_binding,
+        &hello.server_pubkey,
+        &hello.challenge,
+        &hello.signature,
+        &fields,
     );
-    let mut seq = 0;
-    io::send_packet(peer, PacketId::Auth, &mut seq, &to_payload(&auth))
-        .await
-        .unwrap();
+    let auth = ClientAuth {
+        protocol_version: version,
+        capabilities: caps.iter().map(|c| *c as i32).collect(),
+        client_pubkey: pubkey.to_vec(),
+        nickname: "tester".into(),
+        account_proof: proof,
+        signature: key.sign(&transcript).to_bytes().to_vec(),
+    };
+    io::send_client_frame(
+        peer,
+        &ClientFrame {
+            request_id: 1,
+            body: Some(ClientBody::ClientAuth(auth)),
+        },
+    )
+    .await
+    .unwrap();
     hello
 }
 
 async fn handshake(
     server_binding: &[u8],
     client_binding: &[u8],
-    version: &str,
-) -> (Result<session::Session>, proto::ErrorPayload) {
+    version: u32,
+) -> (anyhow::Result<session::Session>, v5::Error) {
     let state = state().await;
     let (mut server, mut peer) = tokio::io::duplex(65536);
     let server_binding = server_binding.to_vec();
     let task = tokio::spawn(async move {
         let mut seq = 0;
-        let result = run(
+        run(
             &mut server,
             "127.0.0.1:1".parse().unwrap(),
             &state,
             &mut seq,
             &server_binding,
         )
-        .await;
-        let _ = server.shutdown().await;
-        result
+        .await
     });
-    client_auth(&mut peer, client_binding, version).await;
-    let (hdr, payload) = io::read_packet(&mut peer).await.unwrap();
-    let error = if hdr.packet_id == PacketId::Error as u16 {
-        proto::ErrorPayload::decode(payload.as_slice()).unwrap()
-    } else {
-        assert_eq!(hdr.packet_id, PacketId::Session as u16);
-        proto::ErrorPayload::default()
+    client_auth(&mut peer, client_binding, version, &offered_caps()).await;
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 1);
+    let error = match frame.body {
+        Some(ServerBody::Error(error)) => error,
+        Some(ServerBody::Session(_)) => v5::Error::default(),
+        other => panic!("unexpected handshake response: {other:?}"),
     };
     (task.await.unwrap(), error)
 }
@@ -137,38 +168,26 @@ async fn node_admin_session_capability_uses_verified_central_account_on_each_dev
                 .await
                 .unwrap()
             });
-            client_auth(&mut peer, &[9; 32], LNEX_VERSION).await;
-            let (header, payload) = io::read_packet(&mut peer).await.unwrap();
-            assert_eq!(header.packet_id, PacketId::Session as u16);
-            assert_eq!(
-                SessionPayload::decode(payload.as_slice())
-                    .unwrap()
-                    .node_admin,
-                listed
-            );
-            assert!(
-                SessionPayload::decode(payload.as_slice())
-                    .unwrap()
-                    .live_profiles
-            );
-            assert!(
-                SessionPayload::decode(payload.as_slice())
-                    .unwrap()
-                    .lnex_phase1
-            );
-            let old = legacy_wire::LegacySession::decode(payload.as_slice()).unwrap();
-            let new = SessionPayload::decode(payload.as_slice()).unwrap();
-            assert_eq!(old.session_id, new.session_id);
-            assert_eq!(old.token, new.token);
-            assert_eq!(old.expires_at, new.expires_at);
-            assert!(old.live_profiles && old.node_settings && old.channel_structure && old.forums);
-            assert!(
-                !SessionPayload::decode(old.encode_to_vec().as_slice())
-                    .unwrap()
-                    .lnex_phase1
-            );
+            client_auth(&mut peer, &[9; 32], PROTOCOL_MIN, &offered_caps()).await;
+            let frame = io::read_server_frame(&mut peer).await.unwrap();
+            assert_eq!(frame.request_id, 1);
+            let Some(ServerBody::Session(sess)) = frame.body else {
+                panic!("expected Session");
+            };
+            assert_eq!(sess.node_admin, listed);
+            let caps: Vec<Capability> = sess
+                .capabilities
+                .iter()
+                .map(|c| Capability::try_from(*c).unwrap())
+                .collect();
+            for cap in offered_caps() {
+                assert!(caps.contains(&cap), "missing negotiated capability {cap:?}");
+            }
+            assert!(!caps.contains(&Capability::LivekitVoice));
             let admitted = task.await.unwrap();
             assert_eq!(admitted.account_id, "c3ebd30f-6bb4-4c31-9016-bec57e986c93");
+            assert!(admitted.capabilities.contains(&Capability::NodeSettings));
+            assert!(!admitted.client_features.livekit_voice_v1);
             devices.push(admitted.user_id);
         }
         assert_ne!(
@@ -177,32 +196,41 @@ async fn node_admin_session_capability_uses_verified_central_account_on_each_dev
         );
     }
 }
+
 #[tokio::test]
 async fn signature_for_the_same_channel_binding_is_accepted() {
-    let (result, _) = handshake(&[9; 32], &[9; 32], LNEX_VERSION).await;
+    let (result, _) = handshake(&[9; 32], &[9; 32], PROTOCOL_MIN).await;
     result.unwrap();
 }
 
 #[tokio::test]
 async fn client_signature_cannot_be_replayed_on_another_connection() {
-    // The AUTH was signed for TLS connection A (binding [1;32]) but arrives on B ([2;32]).
-    let (result, error) = handshake(&[2; 32], &[1; 32], LNEX_VERSION).await;
+    // The CLIENT_AUTH was signed for TLS connection A (binding [1;32]) but arrives on B ([2;32]).
+    let (result, error) = handshake(&[2; 32], &[1; 32], PROTOCOL_MIN).await;
     assert!(result.is_err());
-    assert_eq!(error.code, proto::ErrorCode::AuthFailed as u32);
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::AuthFailed
+    );
 }
 
 #[tokio::test]
 async fn old_protocol_version_is_rejected_with_explicit_error() {
-    let (result, error) = handshake(&[3; 32], &[3; 32], "v2").await;
+    let (result, error) = handshake(&[3; 32], &[3; 32], 4).await;
     assert!(result.is_err());
-    assert_eq!(error.code, proto::ErrorCode::VersionMismatch as u32);
-    assert!(error.message.contains("v4"));
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::UnsupportedVersion
+    );
+    assert_eq!(error.protocol_min, PROTOCOL_MIN);
+    assert_eq!(error.protocol_max, PROTOCOL_MAX);
+    assert!(error.message.contains("5"));
 }
 
 #[tokio::test]
 async fn server_hello_signature_is_bound_to_the_connection() {
     let state = state().await;
-    let verifying = ed25519_dalek::VerifyingKey::from_bytes(
+    let verifying = VerifyingKey::from_bytes(
         &hex::decode(state.server_identity.pubkey_hex())
             .unwrap()
             .try_into()
@@ -221,20 +249,27 @@ async fn server_hello_signature_is_bound_to_the_connection() {
         )
         .await;
     });
-    let (_, payload) = io::read_packet(&mut peer).await.unwrap();
-    let mut hello = HelloPayload::decode(payload.as_slice()).unwrap();
-    let signature = ed25519_dalek::Signature::from_slice(&hello.server_signature).unwrap();
-    hello.server_signature.clear();
-    let unsigned = hello.encode_to_vec();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    let Some(ServerBody::ServerHello(hello)) = frame.body else {
+        panic!("expected ServerHello");
+    };
+    assert_eq!(hello.protocol_min, PROTOCOL_MIN);
+    assert_eq!(hello.protocol_max, PROTOCOL_MAX);
+    assert_eq!(LNEX_VERSION, "v5");
+    let caps: Vec<Capability> = hello
+        .capabilities
+        .iter()
+        .map(|c| Capability::try_from(*c).unwrap())
+        .collect();
+    let signature = ed25519_dalek::Signature::from_slice(&hello.signature).unwrap();
+    let fields = hello_fields(&hello, &caps);
     verifying
-        .verify_strict(&server_hello_transcript(&[5; 32], &unsigned), &signature)
+        .verify_strict(&server_transcript(&[5; 32], &fields), &signature)
         .unwrap();
     assert!(
         verifying
-            .verify_strict(&server_hello_transcript(&[6; 32], &unsigned), &signature)
+            .verify_strict(&server_transcript(&[6; 32], &fields), &signature)
             .is_err(),
         "a relay with a different TLS session cannot reuse the server HELLO"
     );
 }
-use super::Result;
-use prost::Message;

@@ -1,15 +1,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ed25519_dalek::{Signer, SigningKey};
-use prost::Message;
+use ed25519_dalek::SigningKey;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use vnox_gateway::net::handshake::{LNEX_VERSION, client_auth_transcript, server_hello_transcript};
-use vnox_gateway::proto::{AuthPayload, ErrorCode, ErrorPayload, HelloPayload, PacketId};
+use vnox_gateway::net::handshake::{LNEX_VERSION, PROTOCOL_MAX, PROTOCOL_MIN};
+use vnox_gateway::net::io;
+use vnox_gateway::proto::v5::{self, server_frame, ServerFrame};
 use vnox_gateway::tls::{ALPN, EXPORTER_LABEL, spki_fingerprint};
 
 struct Server {
@@ -58,10 +58,16 @@ mode = "private"
         issuer_key = hex::encode(SigningKey::from_bytes(&[73; 32]).verifying_key().to_bytes())
     );
     let cfg: vnox_gateway::domain::config::Config = toml::from_str(&config)?;
-    let task = tokio::spawn(async move {
-        let _ = vnox_gateway::run(Arc::new(cfg), None).await;
+    let mut task = tokio::spawn(async move {
+        if let Err(error) = vnox_gateway::run(Arc::new(cfg), None).await {
+            eprintln!("gateway run failed: {error:?}");
+        }
     });
     for _ in 0..200 {
+        if task.is_finished() {
+            let outcome = (&mut task).await;
+            anyhow::bail!("gateway stopped before listening: {outcome:?}");
+        }
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
             return Ok(Server {
                 task,
@@ -171,29 +177,15 @@ async fn connect_tls(
         .await
 }
 
-async fn read_frame<S: tokio::io::AsyncRead + Unpin>(
-    stream: &mut S,
-) -> anyhow::Result<(u16, u32, Vec<u8>)> {
-    let mut header = [0u8; 12];
-    stream.read_exact(&mut header).await?;
-    let id = u16::from_be_bytes([header[0], header[1]]);
-    let flags = u16::from_be_bytes([header[2], header[3]]);
-    assert_eq!(flags, 0);
-    let sequence = u32::from_be_bytes(header[4..8].try_into()?);
-    let length = u32::from_be_bytes(header[8..12].try_into()?) as usize;
-    let mut payload = vec![0u8; length];
-    stream.read_exact(&mut payload).await?;
-    Ok((id, sequence, payload))
-}
-
-fn frame(id: PacketId, sequence: u32, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&(id as u16).to_be_bytes());
-    out.extend_from_slice(&0u16.to_be_bytes());
-    out.extend_from_slice(&sequence.to_be_bytes());
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(payload);
-    out
+fn unsupported(error: &v5::Error, expected: &str) -> anyhow::Result<()> {
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::UnsupportedVersion
+    );
+    assert_eq!(error.protocol_min, PROTOCOL_MIN);
+    assert_eq!(error.protocol_max, PROTOCOL_MAX);
+    assert!(error.message.contains(expected));
+    Ok(())
 }
 
 #[tokio::test]
@@ -235,7 +227,7 @@ async fn client_without_alpn_is_rejected_before_any_lnex_byte() -> anyhow::Resul
             let read = tokio::time::timeout(Duration::from_secs(3), tls.read(&mut byte)).await;
             assert!(
                 !matches!(read, Ok(Ok(n)) if n > 0),
-                "no LNEx data may be sent without ALPN vnox-lnex/4"
+                "no LNEx data may be sent without ALPN vnox-lnex/5"
             );
         }
     }
@@ -246,16 +238,24 @@ async fn client_without_alpn_is_rejected_before_any_lnex_byte() -> anyhow::Resul
 async fn plaintext_garbage_gets_explicit_version_error() -> anyhow::Result<()> {
     let server = start().await?;
     let mut tcp = TcpStream::connect(("127.0.0.1", server.port)).await?;
-    tcp.write_all(&frame(PacketId::Auth, 0, b"old client"))
-        .await?;
-    let (id, _, payload) =
-        tokio::time::timeout(Duration::from_secs(5), read_frame(&mut tcp)).await??;
-    assert_eq!(id, PacketId::Error as u16);
-    let error = ErrorPayload::decode(payload.as_slice()).unwrap();
-    assert_eq!(error.code, ErrorCode::VersionMismatch as u32);
-    assert!(error.message.contains("TLS 1.3"));
+    tcp.write_all(b"old client without tls").await?;
+    let frame: ServerFrame =
+        tokio::time::timeout(Duration::from_secs(5), io::read_server_frame(&mut tcp)).await??;
+    assert_eq!(frame.request_id, 0);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        anyhow::bail!("expected Error");
+    };
+    unsupported(&error, "TLS 1.3")?;
     let mut rest = Vec::new();
     tcp.read_to_end(&mut rest).await.unwrap();
     assert!(rest.is_empty(), "connection is closed after the error");
     Ok(())
+}
+
+#[test]
+fn protocol_constants_are_v5() {
+    assert_eq!(LNEX_VERSION, "v5");
+    assert_eq!(PROTOCOL_MIN, 5);
+    assert_eq!(PROTOCOL_MAX, 5);
+    assert_eq!(ALPN, b"vnox-lnex/5");
 }
