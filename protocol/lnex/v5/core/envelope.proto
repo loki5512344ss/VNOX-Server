@@ -8,6 +8,12 @@ import "lnex/v5/devices/enrollment.proto";
 import "lnex/v5/core/handshake.proto";
 import "lnex/v5/devices/voice.proto";
 
+// imports: chat group
+
+// imports: social group
+
+// imports: content group
+
 message Ping { int64 timestamp = 1; }
 message Pong { int64 timestamp = 1; }
 
@@ -35,6 +41,13 @@ message ClientFrame {
     DeleteBlob delete_blob = 26;
     BindInvite bind_invite = 27;
     GetMediaSession get_media_session = 28;
+
+    // client bodies: chat group (tags 4-14, 29-99)
+
+    // client bodies: social group (tags 100-199)
+
+    // client bodies: content group (tags 200-299)
+
     LegacyPacket legacy = 15;
   }
 }
@@ -60,6 +73,13 @@ message ServerFrame {
     DeleteBlobResult delete_blob_result = 26;
     BindInviteResult bind_invite_result = 27;
     MediaSession media_session = 28;
+
+    // server bodies: chat group (tags 6-14, 29-99)
+
+    // server bodies: social group (tags 100-199)
+
+    // server bodies: content group (tags 200-299)
+
     LegacyPacket legacy = 15;
   }
 }
