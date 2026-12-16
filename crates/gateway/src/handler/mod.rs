@@ -6,6 +6,8 @@ pub mod channel;
 pub mod content;
 #[path = "../dispatch/deliver.rs"]
 pub mod deliver;
+#[path = "devices/mod.rs"]
+pub mod devices;
 #[path = "direct_message/mod.rs"]
 pub mod direct_message;
 #[path = "../dispatch/dispatch.rs"]
@@ -20,8 +22,6 @@ pub mod friends;
 pub mod guild;
 #[path = "node/settings.rs"]
 pub mod node_settings;
-#[path = "phase1/mod.rs"]
-pub mod phase1;
 #[path = "social/profile/profile.rs"]
 pub mod profile;
 

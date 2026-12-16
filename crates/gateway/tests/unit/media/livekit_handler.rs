@@ -12,7 +12,7 @@ use crate::{
         outbound::{MessageSink, ServerMessage},
         state::State,
     },
-    proto::v5::Capability,
+    proto::v5::{self, Capability, ErrorCode, GetMediaSession, MediaSession},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
@@ -107,19 +107,18 @@ async fn admit_voice(state: &State, sid: &str, negotiated: bool) {
     channels::join(&state.channels, "chan-1", sid).await;
 }
 
-async fn request(state: &State, sid: &str, channel_id: &str) -> ServerMessage {
+async fn request_with_id(state: &State, sid: &str, request_id: u64, channel_id: &str) -> ServerMessage {
     let mut sink = Collect(Mutex::new(Vec::new()));
-    let req = MediaSessionRequest {
-        request_id: "req-1".into(),
-        channel_id: channel_id.into(),
-    };
     handle(
         &mut Ctx {
             outbound: &mut sink,
             state,
         },
         sid,
-        &req.encode_to_vec(),
+        request_id,
+        GetMediaSession {
+            channel_id: channel_id.into(),
+        },
     )
     .await
     .expect("handle");
@@ -128,10 +127,21 @@ async fn request(state: &State, sid: &str, channel_id: &str) -> ServerMessage {
     messages[0].clone()
 }
 
-fn result_of(message: ServerMessage) -> MediaSessionResult {
+async fn request(state: &State, sid: &str, channel_id: &str) -> ServerMessage {
+    request_with_id(state, sid, 1, channel_id).await
+}
+
+fn session_of(message: ServerMessage) -> MediaSession {
     match message {
-        ServerMessage::MediaSessionResult(r) => r,
-        other => panic!("expected MediaSessionResult, got {other:?}"),
+        ServerMessage::MediaSession(session) => session,
+        other => panic!("expected MediaSession, got {other:?}"),
+    }
+}
+
+fn error_code(message: ServerMessage) -> v5::ErrorCode {
+    match message {
+        ServerMessage::ErrorV5(error) => v5::codes::error_code_or_internal(error.code),
+        other => panic!("expected ErrorV5, got {other:?}"),
     }
 }
 
@@ -139,11 +149,7 @@ fn result_of(message: ServerMessage) -> MediaSessionResult {
 async fn issues_contract_jwt_when_livekit_is_configured_and_channel_joined() {
     let (state, sid) = fixture(LIVEKIT_SECTION).await;
     admit_voice(&state, &sid, true).await;
-    let result = result_of(request(&state, &sid, "chan-1").await);
-    assert_eq!(result.request_id, "req-1");
-    let media_session_result::Outcome::Result(reply) = result.outcome.unwrap() else {
-        panic!("expected a successful reply");
-    };
+    let reply = session_of(request(&state, &sid, "chan-1").await);
     assert_eq!(reply.channel_id, "chan-1");
     assert_eq!(reply.url, "wss://[2001:db8::1]:7880");
     assert_eq!(reply.room, "voice-chan-1");
@@ -166,33 +172,30 @@ async fn issues_contract_jwt_when_livekit_is_configured_and_channel_joined() {
 async fn answers_not_supported_without_livekit_config() {
     let (state, sid) = fixture("").await;
     admit_voice(&state, &sid, true).await;
-    let result = result_of(request(&state, &sid, "chan-1").await);
-    let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
-        panic!("expected an error outcome");
-    };
-    assert_eq!(e.code, legacy_code(ERR_NOT_SUPPORTED));
+    assert_eq!(
+        error_code(request(&state, &sid, "chan-1").await),
+        ErrorCode::NotSupported
+    );
 }
 
 #[tokio::test]
 async fn requires_negotiated_client_capability() {
     let (state, sid) = fixture(LIVEKIT_SECTION).await;
     admit_voice(&state, &sid, false).await;
-    let result = result_of(request(&state, &sid, "chan-1").await);
-    let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
-        panic!("expected an error outcome");
-    };
-    assert_eq!(e.code, legacy_code(ERR_CAPABILITY_REQUIRED));
+    assert_eq!(
+        error_code(request(&state, &sid, "chan-1").await),
+        ErrorCode::CapabilityRequired
+    );
 }
 
 #[tokio::test]
 async fn rejects_requests_for_a_voice_channel_the_session_has_not_joined() {
     let (state, sid) = fixture(LIVEKIT_SECTION).await;
     admit_voice(&state, &sid, true).await;
-    let result = result_of(request(&state, &sid, "other-channel").await);
-    let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
-        panic!("expected an error outcome");
-    };
-    assert_eq!(e.code, legacy_code(ERR_NOT_FOUND));
+    assert_eq!(
+        error_code(request(&state, &sid, "other-channel").await),
+        ErrorCode::NotFound
+    );
 }
 
 #[tokio::test]
@@ -205,35 +208,18 @@ async fn rejects_when_not_in_the_joined_voice_channel() {
         sessions.get_mut(&sid).unwrap().capabilities = vec![Capability::LivekitVoice];
     }
     channels::create(&state.channels, "chan-1", "Voice", ChannelKind::Voice, None).await;
-    let result = result_of(request(&state, &sid, "chan-1").await);
-    let media_session_result::Outcome::Error(e) = result.outcome.unwrap() else {
-        panic!("expected an error outcome");
-    };
-    assert_eq!(e.code, legacy_code(ERR_FORBIDDEN));
+    assert_eq!(
+        error_code(request(&state, &sid, "chan-1").await),
+        ErrorCode::Forbidden
+    );
 }
 
 #[tokio::test]
-async fn client_sent_result_packet_is_invalid() {
-    let (state, sid) = fixture("").await;
-    let mut sink = Collect(Mutex::new(Vec::new()));
-    crate::handler::dispatch(
-        &mut Ctx {
-            outbound: &mut sink,
-            state: &state,
-        },
-        &sid,
-        crate::proto::PacketId::MediaSessionResult,
-        b"{}",
-        "127.0.0.1:1".parse().unwrap(),
-    )
-    .await
-    .expect("dispatch");
-    let messages = sink.0.lock().unwrap();
-    assert_eq!(messages.len(), 1);
-    match &messages[0] {
-        ServerMessage::Error(e) => {
-            assert_eq!(e.code, crate::proto::ErrorCode::InvalidPacket as u32);
-        }
-        other => panic!("expected Error, got {other:?}"),
-    }
+async fn zero_request_id_is_invalid() {
+    let (state, sid) = fixture(LIVEKIT_SECTION).await;
+    admit_voice(&state, &sid, true).await;
+    assert_eq!(
+        error_code(request_with_id(&state, &sid, 0, "chan-1").await),
+        ErrorCode::InvalidRequest
+    );
 }

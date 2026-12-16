@@ -1,42 +1,28 @@
-pub fn d_ok(r: DeviceResult) -> device_reply::Body {
-    match r.outcome.unwrap() {
-        device_result::Outcome::Result(r) => r.body.unwrap(),
-        other => panic!("{other:?}"),
+impl Wire {
+    pub async fn dispatch_only(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
+        self.dispatch_legacy(state, sid, pid, bytes).await;
     }
-}
-pub fn q_ok(r: ToDeviceResult) -> to_device_reply::Body {
-    match r.outcome.unwrap() {
-        to_device_result::Outcome::Result(r) => r.body.unwrap(),
-        other => panic!("{other:?}"),
+    pub async fn receive(&mut self) -> (PacketId, Vec<u8>) {
+        let (header, payload) = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            io::read_packet(&mut self.peer),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let id = PacketId::from_u16(header.packet_id).expect("known packet id");
+        (id, payload)
     }
-}
-pub fn b_ok(r: OpaqueBlobResult) -> opaque_blob_reply::Body {
-    match r.outcome.unwrap() {
-        opaque_blob_result::Outcome::Result(r) => r.body.unwrap(),
-        other => panic!("{other:?}"),
-    }
-}
-pub fn safe_error(e: Phase1Error, code: i32) {
-    assert_eq!(e.code, code, "{e:?}");
-    assert!(!e.message.is_empty());
-    assert!(e.message.is_ascii() && e.message.len() <= 160);
-    assert!(!e.message.contains("SQL") && !e.message.contains("sqlite"));
-}
-pub fn d_err(r: DeviceResult, code: i32) {
-    match r.outcome.unwrap() {
-        device_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
-    }
-}
-pub fn q_err(r: ToDeviceResult, code: i32) {
-    match r.outcome.unwrap() {
-        to_device_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
-    }
-}
-pub fn b_err(r: OpaqueBlobResult, code: i32) {
-    match r.outcome.unwrap() {
-        opaque_blob_result::Outcome::Error(e) => safe_error(e, code),
-        other => panic!("{other:?}"),
+    pub async fn call(
+        &mut self,
+        state: &State,
+        sid: &str,
+        pid: PacketId,
+        bytes: &[u8],
+        dispatch: bool,
+    ) -> (PacketId, Vec<u8>) {
+        assert!(dispatch, "only dispatch path keeps legacy packet callers");
+        self.dispatch_legacy(state, sid, pid, bytes).await;
+        self.receive().await
     }
 }

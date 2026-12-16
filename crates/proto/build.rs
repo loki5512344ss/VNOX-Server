@@ -4,9 +4,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     prost_build::compile_protos(&["../../protocol/lnex.proto"], &["../../protocol/"])?;
     prost_build::compile_protos(
         &[
-            "../../protocol/lnex/v5/envelope.proto",
-            "../../protocol/lnex/v5/error.proto",
-            "../../protocol/lnex/v5/handshake.proto",
+            "../../protocol/lnex/v5/core/envelope.proto",
+            "../../protocol/lnex/v5/core/error.proto",
+            "../../protocol/lnex/v5/core/handshake.proto",
+            "../../protocol/lnex/v5/devices/devices.proto",
+            "../../protocol/lnex/v5/devices/blobs.proto",
+            "../../protocol/lnex/v5/devices/enrollment.proto",
+            "../../protocol/lnex/v5/devices/voice.proto",
         ],
         &["../../protocol/"],
     )?;

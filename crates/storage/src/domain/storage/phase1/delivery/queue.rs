@@ -2,7 +2,7 @@ use super::{
     Phase1Actor, Phase1Result, Storage, bounded, budgets, ensure, error, internal, receipts,
     transactions, validation,
 };
-use crate::proto::{
+use super::{
     PublicDevice, ToDeviceAckReply, ToDeviceEnvelope, ToDevicePullReply, ToDeviceReply,
     ToDeviceRequest, ToDeviceResult, ToDeviceSend, ToDeviceSendReply, to_device_reply,
     to_device_request, to_device_result,

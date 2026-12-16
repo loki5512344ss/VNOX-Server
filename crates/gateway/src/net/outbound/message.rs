@@ -1,5 +1,5 @@
 //! All current outbound control packets, with their generated protobuf bodies.
-use crate::proto::{self, PacketId};
+use crate::proto::{self, PacketId, v5};
 use prost::Message;
 
 macro_rules! messages {
@@ -11,35 +11,55 @@ macro_rules! messages {
             ForumChanged(Box<proto::ForumChanged>),
             /// Historical acknowledgement is literally `{}` on the wire.
             DmReadAck,
+            /// Top-level v5 error body.
+            ErrorV5(v5::Error),
+            RegisterDeviceResult(v5::RegisterDeviceResult),
+            ListDevicesResult(v5::ListDevicesResult),
+            PublishPrekeysResult(v5::PublishPrekeysResult),
+            ClaimPrekeyResult(v5::ClaimPrekeyResult),
+            CountPrekeysResult(v5::CountPrekeysResult),
+            SendToDeviceResult(v5::SendToDeviceResult),
+            PullToDeviceResult(v5::PullToDeviceResult),
+            AckToDeviceResult(v5::AckToDeviceResult),
+            PutBlobResult(v5::PutBlobResult),
+            GetBlobResult(v5::GetBlobResult),
+            DeleteBlobResult(v5::DeleteBlobResult),
+            BindInviteResult(v5::BindInviteResult),
+            MediaSession(v5::MediaSession),
         }
         impl ServerMessage {
-            pub(crate) fn payload(&self) -> (PacketId, Vec<u8>) {
+            fn legacy_payload(&self) -> Option<(PacketId, Vec<u8>)> {
                 match self {
-                    $(Self::$variant(body) => (PacketId::$id, body.encode_to_vec()),)*
-                    Self::ForumChanged(body) => (PacketId::ForumChanged, body.encode_to_vec()),
-                    Self::DmReadAck => (PacketId::DmReadAck, b"{}".to_vec()),
+                    $(
+                        Self::$variant(body) => Some((PacketId::$id, body.encode_to_vec())),
+                    )*
+                    Self::ForumChanged(body) => {
+                        Some((PacketId::ForumChanged, body.encode_to_vec()))
+                    }
+                    Self::DmReadAck => Some((PacketId::DmReadAck, b"{}".to_vec())),
+                    _ => None,
                 }
             }
 
-            /// Convert a typed message into its v5 envelope. Errors and Pong use their new
-            /// v5 bodies; all not yet migrated messages travel in the temporary LegacyPacket.
-            pub(crate) fn server_frame(&self, request_id: u64) -> crate::proto::v5::ServerFrame {
-                use crate::proto::v5;
-                use crate::proto::v5::server_frame::Body;
+            /// Convert a typed message into its v5 envelope. Errors and Pong use
+            /// their v5 bodies; migrated device/voice results use their own bodies;
+            /// all not yet migrated messages travel in the temporary LegacyPacket.
+            pub(crate) fn server_frame(&self, request_id: u64) -> v5::ServerFrame {
+                use v5::server_frame::Body as Out;
                 match self {
                     Self::Pong(pong) => v5::ServerFrame {
                         request_id,
-                        body: Some(Body::Pong(v5::Pong {
+                        body: Some(Out::Pong(v5::Pong {
                             timestamp: pong.timestamp,
                         })),
                     },
                     Self::Error(error) => {
-                        let code = crate::proto::ErrorCode::from_u32(error.code)
+                        let code = proto::ErrorCode::from_u32(error.code)
                             .map(v5::codes::from_v4)
                             .unwrap_or(v5::ErrorCode::Internal);
                         v5::ServerFrame {
                             request_id,
-                            body: Some(Body::Error(v5::Error {
+                            body: Some(Out::Error(v5::Error {
                                 code: code as i32,
                                 message: error.message.chars().take(256).collect(),
                                 retry_after_ms: 0,
@@ -48,20 +68,56 @@ macro_rules! messages {
                             })),
                         }
                     }
+                    Self::ErrorV5(error) => v5::ServerFrame {
+                        request_id,
+                        body: Some(Out::Error(error.clone())),
+                    },
+                    Self::RegisterDeviceResult(r) => result_frame(request_id, Out::RegisterDeviceResult(r.clone())),
+                    Self::ListDevicesResult(r) => result_frame(request_id, Out::ListDevicesResult(r.clone())),
+                    Self::PublishPrekeysResult(r) => result_frame(request_id, Out::PublishPrekeysResult(r.clone())),
+                    Self::ClaimPrekeyResult(r) => result_frame(request_id, Out::ClaimPrekeyResult(r.clone())),
+                    Self::CountPrekeysResult(r) => result_frame(request_id, Out::CountPrekeysResult(r.clone())),
+                    Self::SendToDeviceResult(r) => result_frame(request_id, Out::SendToDeviceResult(r.clone())),
+                    Self::PullToDeviceResult(r) => result_frame(request_id, Out::PullToDeviceResult(r.clone())),
+                    Self::AckToDeviceResult(r) => result_frame(request_id, Out::AckToDeviceResult(r.clone())),
+                    Self::PutBlobResult(r) => result_frame(request_id, Out::PutBlobResult(r.clone())),
+                    Self::GetBlobResult(r) => result_frame(request_id, Out::GetBlobResult(r.clone())),
+                    Self::DeleteBlobResult(r) => result_frame(request_id, Out::DeleteBlobResult(r.clone())),
+                    Self::BindInviteResult(r) => result_frame(request_id, Out::BindInviteResult(r.clone())),
+                    Self::MediaSession(r) => result_frame(request_id, Out::MediaSession(r.clone())),
                     _ => {
-                        let (id, payload) = self.payload();
-                        v5::ServerFrame {
-                            request_id,
-                            body: Some(Body::Legacy(v5::LegacyPacket {
-                                packet_id: id as u32,
-                                payload,
-                            })),
+                        if let Some((id, payload)) = self.legacy_payload() {
+                            v5::ServerFrame {
+                                request_id,
+                                body: Some(Out::Legacy(v5::LegacyPacket {
+                                    packet_id: id as u32,
+                                    payload,
+                                })),
+                            }
+                        } else {
+                            v5::ServerFrame {
+                                request_id,
+                                body: Some(Out::Error(v5::Error {
+                                    code: v5::ErrorCode::Internal as i32,
+                                    message: "invalid server message".into(),
+                                    retry_after_ms: 0,
+                                    protocol_min: 0,
+                                    protocol_max: 0,
+                                })),
+                            }
                         }
                     }
                 }
             }
         }
     };
+}
+
+fn result_frame(request_id: u64, body: v5::server_frame::Body) -> v5::ServerFrame {
+    v5::ServerFrame {
+        request_id,
+        body: Some(body),
+    }
 }
 
 messages! {
@@ -131,9 +187,4 @@ messages! {
     WebhookResult(WebhookResult) => WebhookResult,
     WebhookListResult(WebhookListResult) => WebhookListResult,
     WebhookErrorResult(WebhookErrorResult) => WebhookErrorResult,
-    DeviceResult(DeviceResult) => DeviceResult,
-    ToDeviceResult(ToDeviceResult) => ToDeviceResult,
-    OpaqueBlobResult(OpaqueBlobResult) => OpaqueBlobResult,
-    InviteResult(InviteResult) => InviteResult,
-    MediaSessionResult(MediaSessionResult) => MediaSessionResult,
 }

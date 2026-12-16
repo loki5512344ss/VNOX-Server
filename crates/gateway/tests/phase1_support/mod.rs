@@ -1,8 +1,6 @@
 #![allow(dead_code, reason = "test fixtures use assertions and shared helpers")]
-use vnox_gateway::{
-    domain::storage::{Pool, Storage, phase1::Phase1Actor},
-    proto::*,
-};
+pub use vnox_gateway::domain::storage::phase1::*;
+use vnox_gateway::domain::storage::{Pool, Storage};
 pub async fn database() -> (Storage, String) {
     let path = format!(
         "{}/phase1-{}.sqlite",
@@ -20,9 +18,20 @@ pub fn actor(account: &str, n: u32) -> Phase1Actor {
 pub fn account() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+/// Canonical UUID carrying a nonzero 64-bit frame id in its low bits.
+pub fn rid() -> String {
+    let mut id = 0u64;
+    while id == 0 {
+        id = rand::random();
+    }
+    frame_id(id)
+}
+pub fn frame_id(id: u64) -> String {
+    uuid::Uuid::from_u128(u128::from(id)).to_string()
+}
 pub fn device(body: device_request::Body) -> DeviceRequest {
     DeviceRequest {
-        request_id: account(),
+        request_id: rid(),
         body: Some(body),
     }
 }
@@ -66,7 +75,7 @@ pub fn claim(target: &Phase1Actor) -> DeviceRequest {
 }
 pub fn send(target: &Phase1Actor, size: usize) -> ToDeviceRequest {
     ToDeviceRequest {
-        request_id: account(),
+        request_id: rid(),
         body: Some(to_device_request::Body::Send(ToDeviceSend {
             recipient_account_id: target.account_id.clone(),
             recipient_device_id: target.device_id.clone(),
@@ -81,7 +90,7 @@ pub async fn pull(s: &Storage, a: &Phase1Actor) -> ToDevicePullReply {
         .phase1_to_device(
             a,
             &ToDeviceRequest {
-                request_id: account(),
+                request_id: rid(),
                 body: Some(to_device_request::Body::Pull(ToDevicePull { limit: 16 })),
             },
         )
@@ -99,7 +108,7 @@ pub async fn ack(s: &Storage, a: &Phase1Actor, id: &str) -> u32 {
         .phase1_to_device(
             a,
             &ToDeviceRequest {
-                request_id: account(),
+                request_id: rid(),
                 body: Some(to_device_request::Body::Ack(ToDeviceAck {
                     delivery_ids: vec![id.into()],
                 })),
@@ -146,7 +155,7 @@ pub async fn cleanup(s: Storage, path: String) {
 }
 pub fn blob(key: &str, size: usize) -> OpaqueBlobRequest {
     OpaqueBlobRequest {
-        request_id: account(),
+        request_id: rid(),
         body: Some(opaque_blob_request::Body::Put(OpaqueBlobPut {
             key: key.into(),
             ciphertext: vec![9; size],

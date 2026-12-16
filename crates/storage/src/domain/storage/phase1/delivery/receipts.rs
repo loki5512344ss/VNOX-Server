@@ -1,7 +1,7 @@
+use super::{DeviceClaimPrekey, DeviceReply, ToDeviceReply, device_reply, to_device_reply};
 use super::{
     Phase1Actor, Phase1Result, bounded, budgets, ensure, error, internal, transactions, validation,
 };
-use crate::proto::{DeviceClaimPrekey, DeviceReply, ToDeviceReply, device_reply, to_device_reply};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use transactions::Tx;

@@ -53,7 +53,7 @@ async fn pull_checks_full_encoded_response_budget() {
     )
     .await;
     let request = ToDeviceRequest {
-        request_id: account(),
+        request_id: rid(),
         body: Some(to_device_request::Body::Pull(ToDevicePull { limit: 16 })),
     };
     assert_eq!(s.phase1_to_device(&b, &request).await.unwrap_err().code, 11);

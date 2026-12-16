@@ -1,9 +1,9 @@
 use super::{
-    Phase1Actor, Phase1Result, Storage, bounded, ensure, error, prekeys, transactions, validation,
-};
-use crate::proto::{
     DeviceListReply, DevicePrekeyCountReply, DeviceRegister, DeviceRegisterReply, DeviceReply,
     DeviceRequest, DeviceResult, device_reply, device_request, device_result,
+};
+use super::{
+    Phase1Actor, Phase1Result, Storage, bounded, ensure, error, prekeys, transactions, validation,
 };
 use transactions::Tx;
 impl Storage {

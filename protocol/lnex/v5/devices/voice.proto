@@ -1,0 +1,19 @@
+syntax = "proto3";
+package lnex.v5;
+
+// Requires the LIVEKIT_VOICE capability.
+message GetMediaSession { string channel_id = 1; }
+
+message MediaSession {
+  string channel_id = 1;
+  // wss:// LiveKit endpoint.
+  string url = 2;
+  // LiveKit access token (JWT) for one room.
+  string token = 3;
+  string room = 4;
+  string participant_identity = 5;
+  // Unix seconds.
+  uint64 expires_at = 6;
+  // Room generation, for revocation checks.
+  uint64 generation = 7;
+}

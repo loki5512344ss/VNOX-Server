@@ -1,10 +1,10 @@
 use super::{
-    Phase1Actor, Phase1Result, Storage, bounded, ensure, error, internal, transactions, validation,
-};
-use crate::proto::{
     OpaqueBlobDeleteReply, OpaqueBlobGetReply, OpaqueBlobPutReply, OpaqueBlobReply,
     OpaqueBlobRequest, OpaqueBlobResult, opaque_blob_reply, opaque_blob_request,
     opaque_blob_result,
+};
+use super::{
+    Phase1Actor, Phase1Result, Storage, bounded, ensure, error, internal, transactions, validation,
 };
 use transactions::Tx;
 impl Storage {

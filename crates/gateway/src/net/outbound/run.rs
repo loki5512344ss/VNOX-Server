@@ -43,11 +43,27 @@ fn required_capability(pid: PacketId) -> Option<Capability> {
     match pid {
         PacketId::NodeSettingsRequest => Some(Capability::NodeSettings),
         PacketId::ForumRequest => Some(Capability::Forums),
-        PacketId::DeviceRequest | PacketId::ToDeviceRequest | PacketId::OpaqueBlobRequest => {
-            Some(Capability::DeviceDelivery)
-        }
-        PacketId::MediaSessionRequest => Some(Capability::LivekitVoice),
         PacketId::ProfileUpdate => Some(Capability::LiveProfiles),
+        _ => None,
+    }
+}
+
+fn required_body_capability(body: &Option<Body>) -> Option<Capability> {
+    match body {
+        Some(
+            Body::RegisterDevice(_)
+            | Body::ListDevices(_)
+            | Body::PublishPrekeys(_)
+            | Body::ClaimPrekey(_)
+            | Body::CountPrekeys(_)
+            | Body::SendToDevice(_)
+            | Body::PullToDevice(_)
+            | Body::AckToDevice(_)
+            | Body::PutBlob(_)
+            | Body::GetBlob(_)
+            | Body::DeleteBlob(_),
+        ) => Some(Capability::DeviceDelivery),
+        Some(Body::GetMediaSession(_)) => Some(Capability::LivekitVoice),
         _ => None,
     }
 }
@@ -75,6 +91,21 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         "request_id must be nonzero",
                     ).await?;
                     continue;
+                }
+                if let Some(cap) = required_body_capability(&frame.body) {
+                    let allowed = session::get(&state.sessions, session_id)
+                        .await
+                        .is_some_and(|s| s.capabilities.contains(&cap));
+                    if !allowed {
+                        direct_error(
+                            stream,
+                            seq,
+                            request_id,
+                            v5::ErrorCode::CapabilityRequired,
+                            "capability was not negotiated",
+                        ).await?;
+                        continue;
+                    }
                 }
                 match frame.body {
                     Some(Body::Ping(ping)) => {
@@ -128,6 +159,36 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         .await?;
                         if pid == PacketId::Disconnect { return Ok(()); }
                     }
+                    Some(body) if crate::handler::devices::handles(&body) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        crate::handler::devices::handle(
+                            &mut ctx,
+                            session_id,
+                            request_id,
+                            body,
+                        )
+                        .await?;
+                    }
+                    Some(Body::BindInvite(request)) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        crate::handler::central::handle(&mut ctx, request_id, request).await?;
+                    }
+                    Some(Body::GetMediaSession(request)) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        crate::media::livekit::handle(
+                            &mut ctx,
+                            session_id,
+                            request_id,
+                            request,
+                        )
+                        .await?;
+                    }
                     Some(Body::ClientAuth(_)) => {
                         direct_error(
                             stream,
@@ -135,6 +196,15 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                             request_id,
                             v5::ErrorCode::InvalidRequest,
                             "ClientAuth is only valid during the handshake",
+                        ).await?;
+                    }
+                    Some(_) => {
+                        direct_error(
+                            stream,
+                            seq,
+                            request_id,
+                            v5::ErrorCode::NotSupported,
+                            "unknown frame body",
                         ).await?;
                     }
                     None => {

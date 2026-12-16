@@ -18,7 +18,7 @@ pub struct Config {
     pub central: CentralConfig,
     /// Self-hosted LiveKit server for browser-grade voice (WSS). When unset or
     /// `enabled = false` the gateway does not advertise `livekit_voice_v1` and
-    /// answers MediaSessionRequest with a not-supported error.
+    /// answers GetMediaSession with a not-supported error.
     #[serde(default)]
     pub livekit: LiveKitConfig,
 }

@@ -1,0 +1,65 @@
+syntax = "proto3";
+package lnex.v5;
+
+import "lnex/v5/core/error.proto";
+import "lnex/v5/devices/blobs.proto";
+import "lnex/v5/devices/devices.proto";
+import "lnex/v5/devices/enrollment.proto";
+import "lnex/v5/core/handshake.proto";
+import "lnex/v5/devices/voice.proto";
+
+message Ping { int64 timestamp = 1; }
+message Pong { int64 timestamp = 1; }
+
+message LegacyPacket {
+  uint32 packet_id = 1;
+  bytes payload = 2;
+}
+
+message ClientFrame {
+  // Chosen by the client, unique per connection, never zero.
+  uint64 request_id = 1;
+  oneof body {
+    Ping ping = 2;
+    ClientAuth client_auth = 3;
+    RegisterDevice register_device = 16;
+    ListDevices list_devices = 17;
+    PublishPrekeys publish_prekeys = 18;
+    ClaimPrekey claim_prekey = 19;
+    CountPrekeys count_prekeys = 20;
+    SendToDevice send_to_device = 21;
+    PullToDevice pull_to_device = 22;
+    AckToDevice ack_to_device = 23;
+    PutBlob put_blob = 24;
+    GetBlob get_blob = 25;
+    DeleteBlob delete_blob = 26;
+    BindInvite bind_invite = 27;
+    GetMediaSession get_media_session = 28;
+    LegacyPacket legacy = 15;
+  }
+}
+
+message ServerFrame {
+  // Echo of the request answered; zero for pushed events.
+  uint64 request_id = 1;
+  oneof body {
+    Pong pong = 2;
+    Error error = 3;
+    ServerHello server_hello = 4;
+    Session session = 5;
+    RegisterDeviceResult register_device_result = 16;
+    ListDevicesResult list_devices_result = 17;
+    PublishPrekeysResult publish_prekeys_result = 18;
+    ClaimPrekeyResult claim_prekey_result = 19;
+    CountPrekeysResult count_prekeys_result = 20;
+    SendToDeviceResult send_to_device_result = 21;
+    PullToDeviceResult pull_to_device_result = 22;
+    AckToDeviceResult ack_to_device_result = 23;
+    PutBlobResult put_blob_result = 24;
+    GetBlobResult get_blob_result = 25;
+    DeleteBlobResult delete_blob_result = 26;
+    BindInviteResult bind_invite_result = 27;
+    MediaSession media_session = 28;
+    LegacyPacket legacy = 15;
+  }
+}

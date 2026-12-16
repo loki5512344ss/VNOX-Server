@@ -1,5 +1,4 @@
 use super::*;
-use prost::Message;
 
 #[tokio::test]
 async fn handler_uses_admitted_identity_not_payload() {
@@ -40,18 +39,15 @@ async fn handler_uses_admitted_identity_not_payload() {
     unknown.extend([0xaa, 6, 64]);
     unknown.extend(victim.device_id.as_bytes());
     let send = db::send(&victim, 20);
-    let mut bytes = send.encode_to_vec();
-    bytes.extend(&unknown);
-    let (_, b) = w
-        .call(
-            &state,
-            &sessions[0],
-            PacketId::ToDeviceRequest,
-            &bytes,
-            false,
-        )
-        .await;
-    q_ok(ToDeviceResult::decode(b.as_slice()).unwrap());
+    let v5::client_frame::Body::SendToDevice(msg) = queue_body(&send) else {
+        panic!("send body")
+    };
+    let frame = frame_with_extra(frame_request_id(&send.request_id), 21, &msg, &unknown);
+    let response = w.call_v5(&state, &sessions[0], frame).await;
+    assert!(matches!(
+        response.body,
+        Some(v5::server_frame::Body::SendToDeviceResult(_))
+    ));
     let to_device_reply::Body::Pull(received) =
         q_ok(w.queue(&state, &sessions[2], &pull(), false).await)
     else {
@@ -94,18 +90,15 @@ async fn handler_uses_admitted_identity_not_payload() {
     };
     assert!(reply.messages.is_empty());
     let put = db::blob("private", 10);
-    let mut bytes = put.encode_to_vec();
-    bytes.extend(&unknown);
-    let (_, b) = w
-        .call(
-            &state,
-            &sessions[0],
-            PacketId::OpaqueBlobRequest,
-            &bytes,
-            false,
-        )
-        .await;
-    b_ok(OpaqueBlobResult::decode(b.as_slice()).unwrap());
+    let v5::client_frame::Body::PutBlob(msg) = blob_body(&put) else {
+        panic!("put body")
+    };
+    let frame = frame_with_extra(frame_request_id(&put.request_id), 24, &msg, &unknown);
+    let response = w.call_v5(&state, &sessions[0], frame).await;
+    assert!(matches!(
+        response.body,
+        Some(v5::server_frame::Body::PutBlobResult(_))
+    ));
     b_err(
         w.blob(&state, &sessions[1], &get("private"), false).await,
         6,

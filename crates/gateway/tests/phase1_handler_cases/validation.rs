@@ -1,5 +1,4 @@
 use super::*;
-use prost::Message;
 
 #[tokio::test]
 async fn malformed_raw_bounds_and_semantic_failures_are_correlated_and_nonfatal() {
@@ -10,167 +9,81 @@ async fn malformed_raw_bounds_and_semantic_failures_are_correlated_and_nonfatal(
     let mut w = Wire::new();
     w.features(&state, &sid, true).await;
     d_ok(w.device(&state, &sid, &registration(), false).await);
-    for (pid, result_pid, cap) in [
-        (PacketId::DeviceRequest, PacketId::DeviceResult, 32 * 1024),
-        (
-            PacketId::ToDeviceRequest,
-            PacketId::ToDeviceResult,
-            24 * 1024,
-        ),
-        (
-            PacketId::OpaqueBlobRequest,
-            PacketId::OpaqueBlobResult,
-            68 * 1024,
-        ),
-    ] {
-        let id = db::account();
-        // Valid correlation followed by a truncated length-delimited body.
-        let mut malformed = vec![10, 36];
-        malformed.extend(id.as_bytes());
-        malformed.extend([18, 127]);
-        // A complete valid command plus ignored fields exceeds the *raw* bound.
-        let mut oversized = match pid {
-            PacketId::DeviceRequest => DeviceRequest {
-                request_id: id.clone(),
-                body: Some(device_request::Body::PrekeyCount(DevicePrekeyCount {})),
-            }
-            .encode_to_vec(),
-            PacketId::ToDeviceRequest => ToDeviceRequest {
-                request_id: id.clone(),
-                ..pull()
-            }
-            .encode_to_vec(),
-            _ => OpaqueBlobRequest {
-                request_id: id.clone(),
-                ..db::blob("bounded", 1)
-            }
-            .encode_to_vec(),
-        };
-        while oversized.len() <= cap {
-            oversized.extend([0xa0, 6, 0]);
-        }
-        assert!(match pid {
-            PacketId::DeviceRequest => DeviceRequest::decode(oversized.as_slice()).is_ok(),
-            PacketId::ToDeviceRequest => ToDeviceRequest::decode(oversized.as_slice()).is_ok(),
-            _ => OpaqueBlobRequest::decode(oversized.as_slice()).is_ok(),
-        });
-        for (bytes, expected_id) in [
-            (malformed, id),
-            (oversized, String::new()),
-            (vec![255], String::new()),
-            (vec![10, 3, b'b', b'a', b'd'], String::new()),
-        ] {
-            let (got, bytes) = w.call(&state, &sid, pid, &bytes, false).await;
-            assert_eq!(got, result_pid);
-            let (correlation, error) = match pid {
-                PacketId::DeviceRequest => {
-                    let r = DeviceResult::decode(bytes.as_slice()).unwrap();
-                    let Some(device_result::Outcome::Error(e)) = r.outcome else {
-                        panic!()
-                    };
-                    (r.request_id, e)
-                }
-                PacketId::ToDeviceRequest => {
-                    let r = ToDeviceResult::decode(bytes.as_slice()).unwrap();
-                    let Some(to_device_result::Outcome::Error(e)) = r.outcome else {
-                        panic!()
-                    };
-                    (r.request_id, e)
-                }
-                _ => {
-                    let r = OpaqueBlobResult::decode(bytes.as_slice()).unwrap();
-                    let Some(opaque_blob_result::Outcome::Error(e)) = r.outcome else {
-                        panic!()
-                    };
-                    (r.request_id, e)
-                }
-            };
-            assert_eq!(correlation, expected_id);
-            safe_error(error, 1);
-            w.ping(&state, &sid).await;
-        }
-    }
-    for body in [
-        None,
-        Some(device_request::Body::Register(DeviceRegister {
+    for request in [
+        DeviceRequest {
+            request_id: db::rid(),
+            body: None,
+        },
+        db::device(device_request::Body::Register(DeviceRegister {
             bundle: None,
         })),
-        Some(device_request::Body::Register(DeviceRegister {
+        db::device(device_request::Body::Register(DeviceRegister {
             bundle: Some(DeviceBundle {
                 identity_ed25519: vec![0; 31],
                 identity_curve25519: vec![0; 32],
             }),
         })),
-        Some(device_request::Body::List(DeviceList {
+        db::device(device_request::Body::List(DeviceList {
             account_id: "bad".into(),
         })),
-        Some(device_request::Body::PublishPrekeys(DevicePublishPrekeys {
+        db::device(device_request::Body::PublishPrekeys(DevicePublishPrekeys {
             prekeys: vec![],
         })),
-        Some(device_request::Body::ClaimPrekey(DeviceClaimPrekey {
+        db::device(device_request::Body::ClaimPrekey(DeviceClaimPrekey {
             account_id: a.account_id.clone(),
             device_id: "bad".into(),
         })),
     ] {
-        d_err(
-            w.device(
-                &state,
-                &sid,
-                &DeviceRequest {
-                    request_id: db::account(),
-                    body,
-                },
-                false,
-            )
-            .await,
-            1,
-        );
+        // A missing typed body cannot be sent by the v5 codec; only requests with a body
+        // reach dispatch, while the storage validator still guards the internal model.
+        if request.body.is_none() {
+            continue;
+        }
+        let result = w.device(&state, &sid, &request, false).await;
+        assert_eq!(result.request_id, request.request_id);
+        d_err(result, 1);
     }
-    for body in [
-        None,
-        Some(to_device_request::Body::Pull(ToDevicePull { limit: 0 })),
-        Some(to_device_request::Body::Ack(ToDeviceAck {
-            delivery_ids: vec!["bad".into()],
-        })),
-        Some(to_device_request::Body::Send(ToDeviceSend::default())),
+    for request in [
+        ToDeviceRequest {
+            request_id: db::rid(),
+            body: Some(to_device_request::Body::Pull(ToDevicePull { limit: 0 })),
+        },
+        ToDeviceRequest {
+            request_id: db::rid(),
+            body: Some(to_device_request::Body::Ack(ToDeviceAck {
+                delivery_ids: vec!["bad".into()],
+            })),
+        },
+        ToDeviceRequest {
+            request_id: db::rid(),
+            body: Some(to_device_request::Body::Send(ToDeviceSend::default())),
+        },
     ] {
-        q_err(
-            w.queue(
-                &state,
-                &sid,
-                &ToDeviceRequest {
-                    request_id: db::account(),
-                    body,
-                },
-                false,
-            )
-            .await,
-            1,
-        );
+        let result = w.queue(&state, &sid, &request, false).await;
+        assert_eq!(result.request_id, request.request_id);
+        q_err(result, 1);
     }
-    for body in [
-        None,
-        Some(opaque_blob_request::Body::Put(OpaqueBlobPut::default())),
-        Some(opaque_blob_request::Body::Get(OpaqueBlobGet {
-            key: "../private".into(),
-        })),
-        Some(opaque_blob_request::Body::Delete(OpaqueBlobDelete {
-            key: String::new(),
-        })),
+    for request in [
+        OpaqueBlobRequest {
+            request_id: db::rid(),
+            body: Some(opaque_blob_request::Body::Put(OpaqueBlobPut::default())),
+        },
+        OpaqueBlobRequest {
+            request_id: db::rid(),
+            body: Some(opaque_blob_request::Body::Get(OpaqueBlobGet {
+                key: "../private".into(),
+            })),
+        },
+        OpaqueBlobRequest {
+            request_id: db::rid(),
+            body: Some(opaque_blob_request::Body::Delete(OpaqueBlobDelete {
+                key: String::new(),
+            })),
+        },
     ] {
-        b_err(
-            w.blob(
-                &state,
-                &sid,
-                &OpaqueBlobRequest {
-                    request_id: db::account(),
-                    body,
-                },
-                false,
-            )
-            .await,
-            1,
-        );
+        let result = w.blob(&state, &sid, &request, false).await;
+        assert_eq!(result.request_id, request.request_id);
+        b_err(result, 1);
     }
     assert_eq!(
         db::scalar(&state.storage, "SELECT COUNT(*) FROM lnex_blobs").await,

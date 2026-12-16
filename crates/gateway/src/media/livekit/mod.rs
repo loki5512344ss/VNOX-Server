@@ -1,10 +1,9 @@
-//! MediaSession command (LNEx 0x0258/0x0259): LiveKit voice token issuance.
+//! MediaSession command (LNEx v5 `GetMediaSession`): LiveKit voice token issuance.
 //!
 //! Contract: docs/02-protocol/livekit-token.md. Without a `[livekit]` config the
 //! gateway answers `not supported`; with one it issues a minimal one-room JWT.
 //! Results are addressed to the requesting session only and never logged.
 use anyhow::Result;
-use prost::Message;
 use std::collections::HashMap;
 use tokio::sync::Mutex;
 
@@ -16,10 +15,7 @@ use crate::{
     },
     handler::Ctx,
     net::outbound::ServerMessage,
-    proto::{
-        MediaSessionReply, MediaSessionRequest, MediaSessionResult, Phase1Error,
-        media_session_result,
-    },
+    proto::v5::{self, ErrorCode, GetMediaSession, MediaSession},
 };
 
 #[path = "config.rs"]
@@ -27,12 +23,7 @@ pub mod config;
 #[path = "token.rs"]
 pub mod token;
 
-const MAX_REQUEST_BYTES: usize = 4 * 1024;
-const MAX_REQUEST_ID: usize = 128;
 const MAX_CHANNEL_ID: usize = 128;
-// Error vocabulary is the single v5 ErrorCode enum (legacy result bodies still carry
-// the numeric Phase1ErrorCode; the conversion lives here at the handler boundary).
-use crate::proto::v5::ErrorCode;
 const ERR_INVALID_REQUEST: ErrorCode = ErrorCode::InvalidRequest;
 const ERR_CAPABILITY_REQUIRED: ErrorCode = ErrorCode::CapabilityRequired;
 const ERR_UNAUTHORIZED: ErrorCode = ErrorCode::AuthFailed;
@@ -42,26 +33,13 @@ const ERR_RATE_LIMITED: ErrorCode = ErrorCode::RateLimited;
 const ERR_INTERNAL: ErrorCode = ErrorCode::Internal;
 const ERR_NOT_SUPPORTED: ErrorCode = ErrorCode::NotSupported;
 
-fn legacy_code(code: ErrorCode) -> i32 {
-    match code {
-        ErrorCode::Unspecified => 0,
-        ErrorCode::InvalidRequest => 1,
-        ErrorCode::CapabilityRequired => 2,
-        ErrorCode::AuthFailed => 3,
-        ErrorCode::Forbidden => 5,
-        ErrorCode::NotFound => 6,
-        ErrorCode::Conflict => 7,
-        ErrorCode::QuotaExceeded => 9,
-        ErrorCode::RateLimited => 10,
-        ErrorCode::NotSupported => 12,
-        _ => 11,
-    }
-}
-
-fn error(code: ErrorCode, message: &str) -> Phase1Error {
-    Phase1Error {
-        code: legacy_code(code),
-        message: message.into(),
+fn error(code: ErrorCode, message: &str) -> v5::Error {
+    v5::Error {
+        code: code as i32,
+        message: message.chars().take(256).collect(),
+        retry_after_ms: 0,
+        protocol_min: 0,
+        protocol_max: 0,
     }
 }
 
@@ -94,8 +72,9 @@ fn unix_now() -> u64 {
 async fn run<S: crate::net::outbound::MessageSink>(
     ctx: &Ctx<'_, S>,
     session_id: &str,
-    request: Option<MediaSessionRequest>,
-) -> std::result::Result<MediaSessionReply, Phase1Error> {
+    request_id: u64,
+    request: Option<GetMediaSession>,
+) -> std::result::Result<MediaSession, v5::Error> {
     let Some((url, api_key, api_secret)) = ctx.state.config.livekit.active() else {
         return Err(error(
             ERR_NOT_SUPPORTED,
@@ -104,10 +83,7 @@ async fn run<S: crate::net::outbound::MessageSink>(
     };
     let request = request
         .filter(|r| {
-            !r.request_id.is_empty()
-                && r.request_id.len() <= MAX_REQUEST_ID
-                && !r.channel_id.is_empty()
-                && r.channel_id.len() <= MAX_CHANNEL_ID
+            request_id != 0 && !r.channel_id.is_empty() && r.channel_id.len() <= MAX_CHANNEL_ID
         })
         .ok_or_else(|| error(ERR_INVALID_REQUEST, "invalid media session request"))?;
     let sess = session::get(&ctx.state.sessions, session_id)
@@ -186,7 +162,7 @@ async fn run<S: crate::net::outbound::MessageSink>(
         now,
     )
     .map_err(|_| error(ERR_INTERNAL, "internal error"))?;
-    Ok(MediaSessionReply {
+    Ok(MediaSession {
         channel_id: request.channel_id,
         url: url.to_owned(),
         token: jwt,
@@ -197,38 +173,20 @@ async fn run<S: crate::net::outbound::MessageSink>(
     })
 }
 
-/// Handle MediaSessionRequest (0x0258), replying on the same outbound.
+/// Handle `GetMediaSession`, replying on the same outbound with `MediaSession`
+/// or a top-level v5 `Error`.
 ///
 /// # Errors
-/// Propagates transport write failures; application errors are sent as
-/// MediaSessionResult error outcomes.
+/// Propagates transport write failures; application errors are sent as v5 errors.
 pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     session_id: &str,
-    payload: &[u8],
+    request_id: u64,
+    request: GetMediaSession,
 ) -> Result<()> {
-    // Check ORIGINAL bytes before prost can allocate for unknown/repeated fields.
-    let decoded = if payload.len() <= MAX_REQUEST_BYTES {
-        MediaSessionRequest::decode(payload).ok()
-    } else {
-        None
+    let message = match run(ctx, session_id, request_id, Some(request)).await {
+        Ok(reply) => ServerMessage::MediaSession(reply),
+        Err(e) => ServerMessage::ErrorV5(e),
     };
-    let request_id = decoded
-        .as_ref()
-        .map(|r| r.request_id.clone())
-        .unwrap_or_default();
-    let outcome = match run(ctx, session_id, decoded).await {
-        Ok(reply) => media_session_result::Outcome::Result(reply),
-        Err(e) => media_session_result::Outcome::Error(e),
-    };
-    ctx.outbound
-        .send(ServerMessage::MediaSessionResult(MediaSessionResult {
-            request_id,
-            outcome: Some(outcome),
-        }))
-        .await
+    ctx.outbound.send(message).await
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/media/livekit_handler.rs"]
-mod tests;

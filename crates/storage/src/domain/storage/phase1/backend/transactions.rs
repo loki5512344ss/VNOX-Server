@@ -1,6 +1,6 @@
 use super::transactions;
+use super::{DeviceBundle, PublicDevice};
 use super::{Phase1Actor, Phase1Result, Pool, Storage, ensure, error, internal};
-use crate::proto::{DeviceBundle, PublicDevice};
 use sqlx::{Postgres, Row, Sqlite, Transaction};
 
 pub(super) enum Value<'a> {

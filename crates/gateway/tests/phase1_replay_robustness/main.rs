@@ -10,10 +10,7 @@ mod phase1_support;
 mod state;
 use phase1_support::*;
 use prost::Message;
-use vnox_gateway::{
-    domain::storage::{Pool, Storage},
-    proto::*,
-};
+use vnox_gateway::domain::storage::{Pool, Storage};
 
 fn pool(s: &Storage) -> &sqlx::SqlitePool {
     let Pool::Sqlite(p) = &s.pool else {

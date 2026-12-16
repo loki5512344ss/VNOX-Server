@@ -1,0 +1,12 @@
+syntax = "proto3";
+package lnex.v5;
+
+// Invite-based device enrollment (embedded Central only).
+message BindInvite {
+  string code = 1;
+  bytes device_public_key = 2;
+}
+message BindInviteResult {
+  string account_id = 1;
+  bytes account_proof = 2;
+}

@@ -12,7 +12,7 @@ mod invariants;
 #[path = "../phase1_support/mod.rs"]
 mod phase1_support;
 use phase1_support::*;
-use vnox_gateway::{domain::storage::Storage, proto::*};
+use vnox_gateway::domain::storage::Storage;
 
 #[tokio::test]
 async fn device_owner_and_immutable_bundle() {

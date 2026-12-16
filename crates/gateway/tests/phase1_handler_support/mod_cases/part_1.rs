@@ -3,15 +3,23 @@ use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::DuplexStream;
 use vnox_gateway::{
     bootstrap::server_identity::ServerIdentity,
-    domain::{channels, config::Config, session, storage::Storage},
+    domain::{
+        channels,
+        config::Config,
+        session,
+        storage::Storage,
+    },
     handler::{self, Ctx},
-    net::{io, state::State},
+    net::{
+        io,
+        outbound::SessionSink,
+        state::State,
+    },
     proto::*,
 };
-
+pub use vnox_gateway::domain::storage::phase1::*;
 #[path = "../../phase1_support/mod.rs"]
 pub mod db;
-
 pub async fn state(storage: Storage) -> State {
     let mut config: Config = toml::from_str(include_str!("../../../../../dev/config.toml")).unwrap();
     config.gateway.message_rate_per_sec = Some(f32::MIN_POSITIVE);
@@ -32,11 +40,7 @@ pub async fn state(storage: Storage) -> State {
         None,
     )
 }
-
-pub async fn admit(
-    state: &State,
-    a: &vnox_gateway::domain::storage::phase1::Phase1Actor,
-) -> String {
+pub async fn admit(state: &State, a: &Phase1Actor) -> String {
     let s = session::create(&state.sessions, a.device_id.clone(), "fixture".into()).await;
     state
         .sessions
@@ -60,7 +64,6 @@ pub struct Wire {
     server: DuplexStream,
     peer: DuplexStream,
     seq: u32,
-    expected: u32,
 }
 impl Wire {
     pub fn new() -> Self {
@@ -69,7 +72,6 @@ impl Wire {
             server,
             peer,
             seq: 2,
-            expected: 2,
         }
     }
     pub async fn features(&mut self, state: &State, sid: &str, enabled: bool) {
@@ -85,11 +87,8 @@ impl Wire {
                 session.capabilities.push(v5::Capability::DeviceDelivery);
             }
         }
-        handler::dispatch(
-            &mut Ctx {
-                outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
-                state,
-            },
+        self.dispatch_legacy(
+            state,
             sid,
             PacketId::ClientFeatures,
             &ClientFeatures {
@@ -100,40 +99,15 @@ impl Wire {
                 livekit_voice_v1: false,
             }
             .encode_to_vec(),
-            "127.0.0.1:9".parse().unwrap(),
         )
-        .await
-        .unwrap();
+        .await;
     }
-    pub async fn call(
-        &mut self,
-        state: &State,
-        sid: &str,
-        pid: PacketId,
-        bytes: &[u8],
-        dispatch: bool,
-    ) -> (PacketId, Vec<u8>) {
-        let mut ctx = Ctx {
-            outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
-            state,
-        };
-        if dispatch {
-            handler::dispatch(&mut ctx, sid, pid, bytes, "127.0.0.1:9".parse().unwrap())
-                .await
-                .unwrap();
-        } else {
-            handler::phase1::handle(&mut ctx, sid, pid, bytes)
-                .await
-                .unwrap();
-        }
-        let response = self.receive().await;
-        assert_eq!(self.seq, self.expected, "one response per command");
-        response
-    }
-    pub async fn dispatch_only(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
+    pub async fn dispatch_legacy(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
+        let mut outbound = SessionSink::new(&mut self.server, &mut self.seq);
+        outbound.set_request_id(1);
         handler::dispatch(
             &mut Ctx {
-                outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut self.server, &mut self.seq),
+                outbound: &mut outbound,
                 state,
             },
             sid,
@@ -144,103 +118,100 @@ impl Wire {
         .await
         .unwrap();
     }
-    pub async fn receive(&mut self) -> (PacketId, Vec<u8>) {
-        let (header, payload) = tokio::time::timeout(
+    pub async fn call_v5(
+        &mut self,
+        state: &State,
+        sid: &str,
+        frame: v5::ClientFrame,
+    ) -> v5::ServerFrame {
+        let request_id = frame.request_id;
+        let Some(body) = frame.body else {
+            panic!("test frame body");
+        };
+        let mut outbound = SessionSink::new(&mut self.server, &mut self.seq);
+        outbound.set_request_id(request_id);
+        let mut ctx = Ctx {
+            outbound: &mut outbound,
+            state,
+        };
+        if vnox_gateway::handler::devices::handles(&body) {
+            vnox_gateway::handler::devices::handle(&mut ctx, sid, request_id, body)
+                .await
+                .unwrap();
+        } else {
+            match body {
+                v5::client_frame::Body::BindInvite(request) => {
+                    vnox_gateway::handler::central::handle(&mut ctx, request_id, request)
+                        .await
+                        .unwrap();
+                }
+                v5::client_frame::Body::GetMediaSession(request) => {
+                    vnox_gateway::media::livekit::handle(&mut ctx, sid, request_id, request)
+                        .await
+                        .unwrap();
+                }
+                other => panic!("unsupported test frame: {other:?}"),
+            }
+        }
+        let response = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            io::read_packet(&mut self.peer),
+            io::read_server_frame(&mut self.peer),
         )
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(PacketHeader::SIZE, 12);
-        assert_eq!(header.flags, 0);
-        self.expected += 1;
-        assert!(self.seq >= self.expected);
-        assert_eq!(
-            usize::try_from(header.payload_length).unwrap(),
-            payload.len()
-        );
-        assert!(payload.len() <= 1_048_576);
-        (PacketId::from_u16(header.packet_id).unwrap(), payload)
+        assert_eq!(response.request_id, request_id);
+        response
     }
     pub async fn device(
         &mut self,
         s: &State,
         sid: &str,
         r: &DeviceRequest,
-        dispatch: bool,
+        _dispatch: bool,
     ) -> DeviceResult {
-        let (id, b) = self
-            .call(
-                s,
-                sid,
-                PacketId::DeviceRequest,
-                &r.encode_to_vec(),
-                dispatch,
-            )
-            .await;
-        assert_eq!(id, PacketId::DeviceResult);
-        let result = DeviceResult::decode(b.as_slice()).unwrap();
-        assert_eq!(result.request_id, r.request_id);
-        assert!(result.outcome.is_some());
-        result
+        let frame_id = frame_request_id(&r.request_id);
+        let frame = client_frame(frame_id, device_body(r));
+        let response = self.call_v5(s, sid, frame).await;
+        into_device_result(r, response)
     }
     pub async fn queue(
         &mut self,
         s: &State,
         sid: &str,
         r: &ToDeviceRequest,
-        dispatch: bool,
+        _dispatch: bool,
     ) -> ToDeviceResult {
-        let (id, b) = self
-            .call(
-                s,
-                sid,
-                PacketId::ToDeviceRequest,
-                &r.encode_to_vec(),
-                dispatch,
-            )
-            .await;
-        assert_eq!(id, PacketId::ToDeviceResult);
-        let result = ToDeviceResult::decode(b.as_slice()).unwrap();
-        assert_eq!(result.request_id, r.request_id);
-        assert!(result.outcome.is_some());
-        result
+        let frame_id = frame_request_id(&r.request_id);
+        let frame = client_frame(frame_id, queue_body(r));
+        let response = self.call_v5(s, sid, frame).await;
+        into_queue_result(r, response)
     }
     pub async fn blob(
         &mut self,
         s: &State,
         sid: &str,
         r: &OpaqueBlobRequest,
-        dispatch: bool,
+        _dispatch: bool,
     ) -> OpaqueBlobResult {
-        let (id, b) = self
-            .call(
-                s,
-                sid,
-                PacketId::OpaqueBlobRequest,
-                &r.encode_to_vec(),
-                dispatch,
-            )
-            .await;
-        assert_eq!(id, PacketId::OpaqueBlobResult);
-        let result = OpaqueBlobResult::decode(b.as_slice()).unwrap();
-        assert_eq!(result.request_id, r.request_id);
-        assert!(result.outcome.is_some());
-        result
+        let frame_id = frame_request_id(&r.request_id);
+        let frame = client_frame(frame_id, blob_body(r));
+        let response = self.call_v5(s, sid, frame).await;
+        into_blob_result(r, response)
     }
     pub async fn ping(&mut self, s: &State, sid: &str) {
-        let (id, b) = self
-            .call(
-                s,
-                sid,
-                PacketId::Ping,
-                &PingPayload { timestamp: 42 }.encode_to_vec(),
-                true,
-            )
-            .await;
-        assert_eq!(id, PacketId::Pong);
-        assert_eq!(PongPayload::decode(b.as_slice()).unwrap().timestamp, 42);
+        self.dispatch_legacy(
+            s,
+            sid,
+            PacketId::Ping,
+            &PingPayload { timestamp: 42 }.encode_to_vec(),
+        )
+        .await;
+        let frame = io::read_server_frame(&mut self.peer).await.unwrap();
+        let Some(v5::server_frame::Body::Pong(pong)) = frame.body else {
+            panic!("expected Pong");
+        };
+        assert_eq!(pong.timestamp, 42);
     }
 }
 pub fn registration() -> DeviceRequest {
@@ -253,13 +224,13 @@ pub fn registration() -> DeviceRequest {
 }
 pub fn pull() -> ToDeviceRequest {
     ToDeviceRequest {
-        request_id: db::account(),
+        request_id: db::rid(),
         body: Some(to_device_request::Body::Pull(ToDevicePull { limit: 16 })),
     }
 }
 pub fn ack(ids: Vec<String>) -> ToDeviceRequest {
     ToDeviceRequest {
-        request_id: db::account(),
+        request_id: db::rid(),
         body: Some(to_device_request::Body::Ack(ToDeviceAck {
             delivery_ids: ids,
         })),
@@ -267,7 +238,7 @@ pub fn ack(ids: Vec<String>) -> ToDeviceRequest {
 }
 pub fn get(key: &str) -> OpaqueBlobRequest {
     OpaqueBlobRequest {
-        request_id: db::account(),
+        request_id: db::rid(),
         body: Some(opaque_blob_request::Body::Get(OpaqueBlobGet {
             key: key.into(),
         })),
@@ -275,9 +246,55 @@ pub fn get(key: &str) -> OpaqueBlobRequest {
 }
 pub fn delete(key: &str) -> OpaqueBlobRequest {
     OpaqueBlobRequest {
-        request_id: db::account(),
+        request_id: db::rid(),
         body: Some(opaque_blob_request::Body::Delete(OpaqueBlobDelete {
             key: key.into(),
         })),
+    }
+}
+pub fn d_ok(r: DeviceResult) -> device_reply::Body {
+    match r.outcome.unwrap() {
+        device_result::Outcome::Result(r) => r.body.unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn q_ok(r: ToDeviceResult) -> to_device_reply::Body {
+    match r.outcome.unwrap() {
+        to_device_result::Outcome::Result(r) => r.body.unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn b_ok(r: OpaqueBlobResult) -> opaque_blob_reply::Body {
+    match r.outcome.unwrap() {
+        opaque_blob_result::Outcome::Result(r) => r.body.unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn safe_error(e: StorageError, code: i32) {
+    assert_eq!(
+        v5::codes::error_code_or_internal(e.code),
+        v5::codes::from_phase1(code),
+        "{e:?}"
+    );
+    assert!(!e.message.is_empty());
+    assert!(e.message.is_ascii() && e.message.len() <= 160);
+    assert!(!e.message.contains("SQL") && !e.message.contains("sqlite"));
+}
+pub fn d_err(r: DeviceResult, code: i32) {
+    match r.outcome.unwrap() {
+        device_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn q_err(r: ToDeviceResult, code: i32) {
+    match r.outcome.unwrap() {
+        to_device_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
+    }
+}
+pub fn b_err(r: OpaqueBlobResult, code: i32) {
+    match r.outcome.unwrap() {
+        opaque_blob_result::Outcome::Error(e) => safe_error(e, code),
+        other => panic!("{other:?}"),
     }
 }

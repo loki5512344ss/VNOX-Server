@@ -1,7 +1,7 @@
 use super::super::prekeys;
 use super::*;
 use crate::domain::storage::Pool;
-use crate::proto::*;
+use crate::domain::storage::phase1::*;
 
 #[path = "../../phase1_support/identity/state.rs"]
 mod state;

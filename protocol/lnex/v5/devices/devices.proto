@@ -1,0 +1,70 @@
+syntax = "proto3";
+package lnex.v5;
+
+message DeviceBundle {
+  bytes identity_ed25519 = 1;
+  bytes identity_curve25519 = 2;
+}
+
+message PublicDevice {
+  string account_id = 1;
+  string device_id = 2;
+  DeviceBundle bundle = 3;
+}
+
+message PublicPrekey {
+  string key_id = 1;
+  bytes key = 2;
+}
+
+message RegisterDevice { DeviceBundle bundle = 1; }
+message RegisterDeviceResult { PublicDevice device = 1; }
+
+message ListDevices { string account_id = 1; }
+message ListDevicesResult { repeated PublicDevice devices = 1; }
+
+message PublishPrekeys { repeated PublicPrekey prekeys = 1; }
+message PublishPrekeysResult { uint32 available = 1; }
+
+message ClaimPrekey {
+  string account_id = 1;
+  string device_id = 2;
+}
+message ClaimPrekeyResult {
+  PublicDevice device = 1;
+  PublicPrekey prekey = 2;
+}
+
+message CountPrekeys {}
+message CountPrekeysResult { uint32 available = 1; }
+
+message SendToDevice {
+  string recipient_account_id = 1;
+  string recipient_device_id = 2;
+  string algorithm = 3;
+  uint32 message_type = 4;
+  bytes ciphertext = 5;
+}
+message SendToDeviceResult {
+  string delivery_id = 1;
+  string ordinal = 2;
+}
+
+message PullToDevice { uint32 limit = 1; }
+message ToDeviceEnvelope {
+  string delivery_id = 1;
+  string ordinal = 2;
+  string sender_account_id = 3;
+  string sender_device_id = 4;
+  bytes sender_key = 5;
+  string algorithm = 6;
+  uint32 message_type = 7;
+  bytes ciphertext = 8;
+}
+message PullToDeviceResult {
+  repeated ToDeviceEnvelope messages = 1;
+  bool has_more = 2;
+}
+
+message AckToDevice { repeated string delivery_ids = 1; }
+message AckToDeviceResult { uint32 removed = 1; }

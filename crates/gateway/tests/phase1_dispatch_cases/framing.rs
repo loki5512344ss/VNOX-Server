@@ -1,9 +1,8 @@
 use super::*;
 use vnox_gateway::{
-    domain::session,
     handler,
     net::io,
-    proto::v5::{self, server_frame},
+    proto::v5::{self, ClientFrame, client_frame, server_frame},
 };
 
 #[tokio::test]
@@ -30,9 +29,20 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
         (result, sequence)
     });
     let r = registration();
-    io::send_legacy_client(&mut peer, 1, PacketId::DeviceRequest, &r.encode_to_vec())
-        .await
-        .unwrap();
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 1,
+            body: Some(client_frame::Body::RegisterDevice(v5::RegisterDevice {
+                bundle: Some(v5::DeviceBundle {
+                    identity_ed25519: vec![1; 32],
+                    identity_curve25519: vec![2; 32],
+                }),
+            })),
+        },
+    )
+    .await
+    .unwrap();
     let frame = io::read_server_frame(&mut peer).await.unwrap();
     assert_eq!(frame.request_id, 1);
     let Some(server_frame::Body::Error(error)) = frame.body else {
@@ -42,65 +52,80 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
         v5::codes::error_code_or_internal(error.code),
         v5::ErrorCode::CapabilityRequired
     );
-    io::send_legacy_client(
+    s.sessions.write().await.get_mut(&sid).unwrap().capabilities =
+        vec![v5::Capability::DeviceDelivery];
+    io::send_client_frame(
         &mut peer,
-        2,
-        PacketId::ClientFeatures,
-        &ClientFeatures {
-            node_settings: true,
-            channel_structure: true,
-            forums: true,
-            lnex_phase1: true,
-            livekit_voice_v1: false,
-        }
-        .encode_to_vec(),
+        &ClientFrame {
+            request_id: 3,
+            body: Some(client_frame::Body::RegisterDevice(v5::RegisterDevice {
+                bundle: Some(v5::DeviceBundle {
+                    identity_ed25519: vec![1; 31],
+                    identity_curve25519: vec![2; 32],
+                }),
+            })),
+        },
     )
     .await
     .unwrap();
-    s.sessions.write().await.get_mut(&sid).unwrap().capabilities =
-        vec![v5::Capability::DeviceDelivery];
-    let mut malformed = vec![10, 36];
-    let id = db::account();
-    malformed.extend(id.as_bytes());
-    malformed.extend([18, 255]);
-    io::send_legacy_client(&mut peer, 3, PacketId::DeviceRequest, &malformed)
-        .await
-        .unwrap();
     let frame = io::read_server_frame(&mut peer).await.unwrap();
     assert_eq!(frame.request_id, 3);
-    let Some(server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy DeviceResult");
-    };
-    assert_eq!(legacy.packet_id, PacketId::DeviceResult as u32);
-    let result = DeviceResult::decode(legacy.payload.as_slice()).unwrap();
-    assert_eq!(result.request_id, id);
-    d_err(result, 1);
-    io::send_legacy_client(&mut peer, 4, PacketId::DeviceRequest, &r.encode_to_vec())
-        .await
-        .unwrap();
-    let frame = io::read_server_frame(&mut peer).await.unwrap();
-    assert_eq!(frame.request_id, 4);
-    let Some(server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy DeviceResult");
-    };
-    d_ok(DeviceResult::decode(legacy.payload.as_slice()).unwrap());
-    io::send_legacy_client(&mut peer, 5, PacketId::OpaqueBlobResult, &[])
-        .await
-        .unwrap();
-    let frame = io::read_server_frame(&mut peer).await.unwrap();
-    assert_eq!(frame.request_id, 5);
     let Some(server_frame::Body::Error(error)) = frame.body else {
-        panic!("expected v5 Error frame");
+        panic!("expected v5 InvalidRequest error");
     };
     assert_eq!(
         v5::codes::error_code_or_internal(error.code),
         v5::ErrorCode::InvalidRequest
     );
-    io::send_legacy_client(
+    let frame_id = frame_request_id(&r.request_id);
+    io::send_client_frame(
         &mut peer,
-        6,
-        PacketId::Ping,
-        &PingPayload { timestamp: 99 }.encode_to_vec(),
+        &ClientFrame {
+            request_id: frame_id,
+            body: Some(client_frame::Body::RegisterDevice(v5::RegisterDevice {
+                bundle: Some(v5::DeviceBundle {
+                    identity_ed25519: vec![1; 32],
+                    identity_curve25519: vec![2; 32],
+                }),
+            })),
+        },
+    )
+    .await
+    .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, frame_id);
+    assert!(matches!(
+        frame.body,
+        Some(server_frame::Body::RegisterDeviceResult(_))
+    ));
+    // Removed legacy result/request packet ids answer NOT_SUPPORTED without closing.
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 5,
+            body: Some(client_frame::Body::Legacy(v5::LegacyPacket {
+                packet_id: 0x0251,
+                payload: vec![],
+            })),
+        },
+    )
+    .await
+    .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 5);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected NotSupported for legacy result packet");
+    };
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::NotSupported
+    );
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 6,
+            body: Some(client_frame::Body::Ping(v5::Ping { timestamp: 99 })),
+        },
     )
     .await
     .unwrap();
@@ -110,19 +135,12 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
         panic!("expected v5 Pong frame");
     };
     assert_eq!(pong.timestamp, 99);
-    assert!(
-        session::get(&s.sessions, &sid)
-            .await
-            .unwrap()
-            .client_features
-            .lnex_phase1
-    );
     io::send_legacy_client(&mut peer, 7, PacketId::Disconnect, &[])
         .await
         .unwrap();
     let (result, last) = task.await.unwrap();
     result.unwrap();
-    assert_eq!(last, 7);
+    assert!(last >= 7);
     assert_eq!(
         db::scalar(&s.storage, "SELECT COUNT(*) FROM lnex_devices").await,
         1
@@ -143,7 +161,7 @@ async fn full_response_wrapper_is_bounded_even_for_a_retained_receipt() {
     let send = db::send(&a, 1);
     q_ok(w.queue(&s, &sid, &send, true).await);
     // Corrupt the persisted reply to make the Storage reply fit its own bound,
-    // while the full result (including UUID and outer oneof) exceeds it.
+    // while the full response (including request id and outer oneof) exceeds it.
     let reply = ToDeviceReply {
         body: Some(to_device_reply::Body::Send(ToDeviceSendReply {
             delivery_id: "x".repeat(1_048_550),

@@ -113,10 +113,10 @@ async fn lost_response_retries_same_send_and_claim() {
     let claim = db::claim(&b);
     // Commit both through real dispatch, then discard the connection without
     // reading either response. Persisted receipts provide the independent oracle.
-    w.dispatch_only(&s, &sid, PacketId::ToDeviceRequest, &send.encode_to_vec())
-        .await;
-    w.dispatch_only(&s, &sid, PacketId::DeviceRequest, &claim.encode_to_vec())
-        .await;
+    let send_frame = client_frame(frame_request_id(&send.request_id), queue_body(&send));
+    let claim_frame = client_frame(frame_request_id(&claim.request_id), device_body(&claim));
+    let _ = w.call_v5(&s, &sid, send_frame).await;
+    let _ = w.call_v5(&s, &sid, claim_frame).await;
     drop(w);
     let vnox_gateway::domain::storage::Pool::Sqlite(pool) = &s.storage.pool else {
         panic!()

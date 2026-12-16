@@ -2,43 +2,35 @@
 //! Contract: `docs/02-protocol/embedded-central.md`.
 
 use anyhow::{Result, bail};
-use prost::Message;
 
 use crate::handler::Ctx;
-use crate::proto::{InviteBind, InviteResult, Phase1Error, invite_result};
+use crate::net::outbound::ServerMessage;
+use crate::proto::v5::{self, BindInvite, Error, ErrorCode};
 
 pub async fn handle<S: crate::net::outbound::MessageSink + Send>(
     ctx: &mut Ctx<'_, S>,
-    payload: &[u8],
+    _request_id: u64,
+    req: BindInvite,
 ) -> Result<()> {
-    let req = InviteBind::decode(payload)?;
-    let result = bind(ctx, &req).await;
-    let reply = match result {
-        Ok((account_id, proof)) => InviteResult {
-            request_id: String::new(),
-            outcome: Some(invite_result::Outcome::Result(
-                crate::proto::InviteBindReply {
-                    account_id,
-                    account_proof: proof,
-                },
-            )),
-        },
-        Err(e) => InviteResult {
-            request_id: String::new(),
-            outcome: Some(invite_result::Outcome::Error(Phase1Error {
-                code: 1,
-                message: e.to_string(),
-            })),
-        },
+    let message = match bind(ctx, &req).await {
+        Ok((account_id, proof)) => ServerMessage::BindInviteResult(v5::BindInviteResult {
+            account_id,
+            account_proof: proof,
+        }),
+        Err(e) => ServerMessage::ErrorV5(Error {
+            code: ErrorCode::InvalidRequest as i32,
+            message: e.to_string().chars().take(256).collect(),
+            retry_after_ms: 0,
+            protocol_min: 0,
+            protocol_max: 0,
+        }),
     };
-    ctx.outbound
-        .send(crate::net::outbound::ServerMessage::InviteResult(reply))
-        .await
+    ctx.outbound.send(message).await
 }
 
 async fn bind(
     ctx: &Ctx<'_, impl crate::net::outbound::MessageSink>,
-    req: &InviteBind,
+    req: &BindInvite,
 ) -> Result<(String, Vec<u8>)> {
     let issuer = ctx
         .state

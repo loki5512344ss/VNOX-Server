@@ -1,0 +1,20 @@
+syntax = "proto3";
+package lnex.v5;
+
+message PutBlob {
+  string key = 1;
+  bytes ciphertext = 2;
+}
+message PutBlobResult { string key = 1; }
+
+message GetBlob { string key = 1; }
+message GetBlobResult {
+  string key = 1;
+  bytes ciphertext = 2;
+}
+
+message DeleteBlob { string key = 1; }
+message DeleteBlobResult {
+  string key = 1;
+  bool removed = 2;
+}

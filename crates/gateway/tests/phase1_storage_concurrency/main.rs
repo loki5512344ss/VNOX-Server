@@ -20,7 +20,7 @@ mod validation_bounds;
 use phase1_support::*;
 use std::sync::Arc;
 use tokio::sync::Barrier;
-use vnox_gateway::{domain::storage::Storage, proto::*};
+use vnox_gateway::domain::storage::Storage;
 
 #[tokio::test]
 async fn parallel_sends_obey_sender_pending_share() {

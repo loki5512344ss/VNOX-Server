@@ -1,16 +1,6 @@
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketId {
-    DeviceRequest = 0x0250,
-    DeviceResult = 0x0251,
-    ToDeviceRequest = 0x0252,
-    ToDeviceResult = 0x0253,
-    OpaqueBlobRequest = 0x0254,
-    OpaqueBlobResult = 0x0255,
-    InviteBind = 0x0256,
-    InviteResult = 0x0257,
-    MediaSessionRequest = 0x0258,
-    MediaSessionResult = 0x0259,
     NodeSettingsRequest = 0x0230,
     NodeSettingsResult = 0x0231,
     ClientFeatures = 0x0232,
@@ -106,16 +96,6 @@ pub enum PacketId {
 impl PacketId {
     pub fn from_u16(v: u16) -> Option<Self> {
         match v {
-            0x0250 => Some(Self::DeviceRequest),
-            0x0251 => Some(Self::DeviceResult),
-            0x0252 => Some(Self::ToDeviceRequest),
-            0x0253 => Some(Self::ToDeviceResult),
-            0x0254 => Some(Self::OpaqueBlobRequest),
-            0x0255 => Some(Self::OpaqueBlobResult),
-            0x0256 => Some(Self::InviteBind),
-            0x0257 => Some(Self::InviteResult),
-            0x0258 => Some(Self::MediaSessionRequest),
-            0x0259 => Some(Self::MediaSessionResult),
             0x0230 => Some(Self::NodeSettingsRequest),
             0x0231 => Some(Self::NodeSettingsResult),
             0x0232 => Some(Self::ClientFeatures),

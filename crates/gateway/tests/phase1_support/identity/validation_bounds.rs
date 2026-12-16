@@ -69,7 +69,7 @@ async fn semantic_key_identifier_bundle_and_batch_bounds() {
         );
     }
     let ack_request = |ids: Vec<String>| ToDeviceRequest {
-        request_id: account(),
+        request_id: rid(),
         body: Some(to_device_request::Body::Ack(ToDeviceAck {
             delivery_ids: ids,
         })),
@@ -93,7 +93,7 @@ async fn semantic_key_identifier_bundle_and_batch_bounds() {
         s.phase1_to_device(
             &a,
             &ToDeviceRequest {
-                request_id: account(),
+                request_id: rid(),
                 body: Some(to_device_request::Body::Pull(ToDevicePull { limit })),
             },
         )

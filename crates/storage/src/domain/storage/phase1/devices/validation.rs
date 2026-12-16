@@ -1,8 +1,8 @@
-use super::{Phase1Actor, Phase1Result, ensure, error};
-use crate::proto::{
+use super::{
     DeviceRequest, OpaqueBlobRequest, ToDeviceRequest, device_request, opaque_blob_request,
     to_device_request,
 };
+use super::{Phase1Actor, Phase1Result, ensure, error};
 use prost::Message;
 use std::collections::HashSet;
 pub(super) fn uuid(s: &str) -> bool {

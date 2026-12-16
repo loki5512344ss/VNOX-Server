@@ -23,7 +23,7 @@ pub fn from_v4(code: V4Code) -> ErrorCode {
     }
 }
 
-/// Map a `Phase1ErrorCode` number to its v5 name; unknown numbers become `INTERNAL`.
+/// Map an old phase1 storage error number to its v5 name; unknown numbers become `INTERNAL`.
 pub fn from_phase1(value: i32) -> ErrorCode {
     match value {
         0 => ErrorCode::Unspecified,
