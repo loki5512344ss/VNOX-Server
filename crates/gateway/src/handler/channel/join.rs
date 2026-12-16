@@ -1,8 +1,9 @@
 use super::{broadcast_leave, set_channel, set_voice_channel};
 use crate::{
     domain::{channels, session},
+    handler::chat::wire,
     net::state::{BroadcastMsg, State},
-    proto::{self, ChannelStatePayload, ChatHistoryPayload, MemberInfo, UserJoinPayload},
+    proto::v5,
 };
 use anyhow::Result;
 use std::net::SocketAddr;
@@ -25,12 +26,7 @@ pub async fn join(
     let Some(ch) = channels::get_channel(&state.channels, channel_id).await else {
         drop(guard);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::ChannelNotFound as u32,
-                    message: "not found".into(),
-                },
-            ))
+            .send(wire::error(v5::ErrorCode::NotFound, "not found"))
             .await;
     };
     if let Some(guild) = &ch.guild_id
@@ -43,24 +39,27 @@ pub async fn join(
     {
         drop(guard);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::PermissionDenied as u32,
-                    message: "guild membership required".into(),
-                },
+            .send(wire::error(
+                v5::ErrorCode::Forbidden,
+                "guild membership required",
             ))
             .await;
     }
-    if ch.kind == channels::ChannelKind::Category || !super::visible_kind(&ch.kind, &sess) {
+    if ch.kind == channels::ChannelKind::Category {
         drop(guard);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::InvalidPacket as u32,
-                    message:
-                        "categories cannot be joined and optional channel kinds require negotiation"
-                            .into(),
-                },
+            .send(wire::error(
+                v5::ErrorCode::InvalidRequest,
+                "categories cannot be joined",
+            ))
+            .await;
+    }
+    if !super::visible_kind(&ch.kind, &sess) {
+        drop(guard);
+        return outbound
+            .send(wire::error(
+                v5::ErrorCode::CapabilityRequired,
+                "channel kind capability was not negotiated",
             ))
             .await;
     }
@@ -68,11 +67,9 @@ pub async fn join(
     if is_voice && state.voice_member_tx.is_none() {
         drop(guard);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::NodeUnavailable as u32,
-                    message: "voice requires the combined server process".into(),
-                },
+            .send(wire::error(
+                v5::ErrorCode::Unavailable,
+                "voice requires the combined server process",
             ))
             .await;
     }
@@ -92,11 +89,9 @@ pub async fn join(
         {
             drop(guard);
             return outbound
-                .send(crate::net::outbound::ServerMessage::Error(
-                    proto::ErrorPayload {
-                        code: proto::ErrorCode::PermissionDenied as u32,
-                        message: "VOICE_SPEAK permission required".into(),
-                    },
+                .send(wire::error(
+                    v5::ErrorCode::Forbidden,
+                    "VOICE_SPEAK permission required",
                 ))
                 .await;
         }
@@ -145,15 +140,13 @@ pub async fn join(
                 set_voice_channel(state, session_id, None).await;
                 drop(guard);
                 return outbound
-                    .send(crate::net::outbound::ServerMessage::Error(
-                        proto::ErrorPayload {
-                            code: proto::ErrorCode::NodeUnavailable as u32,
-                            message: "voice service unavailable".into(),
-                        },
+                    .send(wire::error(
+                        v5::ErrorCode::Unavailable,
+                        "voice service unavailable",
                     ))
                     .await;
             }
-            Some(proto::VoiceSession {
+            Some(crate::proto::VoiceSession {
                 route_id: route_id.to_vec(),
                 c2s_key: c2s_key.to_vec(),
                 s2c_key: s2c_key.to_vec(),
@@ -172,7 +165,7 @@ pub async fn join(
             if !devices.insert(s.user_id.clone()) {
                 continue;
             }
-            members.push(MemberInfo {
+            members.push(v5::MemberInfo {
                 account_id: s.account_id,
                 avatar_url: s.avatar_url,
                 user_id: s.user_id,
@@ -181,7 +174,7 @@ pub async fn join(
             });
         }
     }
-    let message = UserJoinPayload {
+    let message = v5::UserJoinEvent {
         channel_id: channel_id.into(),
         user_id: sess.user_id,
         nickname: sess.nickname,
@@ -192,28 +185,21 @@ pub async fn join(
         channel_id: Some(channel_id.into()),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: crate::net::outbound::ServerMessage::UserJoin((message).clone()),
+        data: crate::net::outbound::ServerMessage::UserJoinEvent(message),
     });
     drop(guard);
-    let payload = ChannelStatePayload {
-        channel_id: ch.id,
-        channel_name: ch.name,
-        kind: ch.kind.as_str().into(),
-        members,
-        voice_endpoint: state.config.voice.bind.clone(),
-        guild_id: ch.guild_id,
-        parent_id: ch.parent_id,
-        position: ch.position,
-    };
+    let snapshot = wire::channel_state(&ch, members, state.config.voice.bind.clone());
     outbound
-        .send(crate::net::outbound::ServerMessage::ChannelState(
-            (payload).clone(),
+        .send(crate::net::outbound::ServerMessage::JoinChannelResult(
+            v5::JoinChannelResult {
+                channel: Some(snapshot),
+            },
         ))
         .await?;
     if let Some(credentials) = credentials {
         outbound
             .send(crate::net::outbound::ServerMessage::VoiceSession(
-                (credentials).clone(),
+                credentials,
             ))
             .await?;
     }
@@ -224,9 +210,9 @@ pub async fn join(
                 channel_id: Some(channel_id.into()),
                 exclude_session: None,
                 target_session_id: Some(session_id.into()),
-                data: crate::net::outbound::ServerMessage::ChatHistory(ChatHistoryPayload {
+                data: crate::net::outbound::ServerMessage::ChatHistoryEvent(v5::ChatHistoryEvent {
                     channel_id: channel_id.into(),
-                    messages: history,
+                    messages: history.iter().map(wire::chat_message_to_v5).collect(),
                 }),
             });
         }

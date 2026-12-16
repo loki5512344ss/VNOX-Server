@@ -77,8 +77,8 @@ async fn unknown_body_gets_not_supported_same_id_and_connection_stays_alive() {
     let state = state().await;
     let sess = session::create(&state.sessions, "u".into(), "n".into()).await;
     let (task, mut peer) = start_session(&state, &sess.session_id).await;
-    // request_id=42 plus unknown oneof body field 14 (length-delimited).
-    let raw = [0x08, 42, 0x72, 0x01, 0x00];
+    // request_id=42 plus unknown oneof body field 60 (length-delimited).
+    let raw = [0x08, 42, 0xE2, 0x03, 0x01, 0x00];
     write_raw(&mut peer, &raw).await;
     let frame = io::read_server_frame(&mut peer).await.unwrap();
     assert_eq!(frame.request_id, 42);

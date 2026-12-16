@@ -54,20 +54,9 @@ message Error      { uint32 code = 1; string message = 2; }
 message Disconnect { string reason = 1; }
 
 // ─── CHANNELS ───────────────────────────────────────────────────────────────
-
-message JoinChannel { string channel_id = 1; }
-message LeaveChannel { string channel_id = 1; }
-
-message ChannelState {
-  string          channel_id     = 1;
-  string          channel_name   = 2;
-  string          kind           = 3;
-  repeated MemberInfo members    = 4;
-  string          voice_endpoint = 5;
-  optional string guild_id       = 6;
-  optional string parent_id      = 7;
-  int32 position                 = 8;
-}
+// Channel, chat, reaction, typing and read-receipt bodies migrated to lnex.v5
+// (chat and channels groups). MemberInfo and ChatMessage remain until forum and
+// storage references are migrated.
 
 message MemberInfo {
   string user_id  = 1;
@@ -76,41 +65,6 @@ message MemberInfo {
   string account_id = 4;
   string avatar_url = 5;
 }
-
-message ChannelCreate {
-  string          channel_id   = 1;
-  string          channel_name = 2;
-  string          kind         = 3;
-  optional string guild_id     = 4;
-  optional string parent_id    = 5;
-  int32 position               = 6;
-}
-
-message ChannelDelete { string channel_id = 1; }
-
-message ChannelEdit {
-  string channel_id   = 1;
-  string channel_name = 2;
-  optional string parent_id = 3;
-  optional int32 position = 4;
-}
-
-message ChannelList {
-  repeated ChannelListItem channels = 1;
-  optional string          guild_id = 2;
-}
-
-message ChannelListItem {
-  string          channel_id   = 1;
-  string          channel_name = 2;
-  string          kind         = 3;
-  optional string guild_id     = 4;
-  optional string parent_id    = 5;
-  int32 position               = 6;
-}
-
-message UserJoin  { string channel_id = 1; string user_id = 2; string nickname = 3; string account_id = 4; string avatar_url = 5; }
-message UserLeave { string channel_id = 1; string user_id = 2; }
 
 // ─── CHAT ────────────────────────────────────────────────────────────────────
 
@@ -122,37 +76,6 @@ message ChatMessage {
   int64           timestamp  = 5;
   bool            edited     = 6;
   optional string reply_to   = 7;
-}
-
-message ChatHistory {
-  string               channel_id = 1;
-  repeated ChatMessage messages   = 2;
-}
-
-message ReactionPayload {
-  string message_id = 1;
-  string channel_id = 2;
-  string emoji      = 3;
-  string user_id    = 4;
-}
-
-message MessageEdit {
-  string message_id = 1;
-  string channel_id = 2;
-  string content    = 3;
-}
-
-message MessageDelete {
-  string message_id = 1;
-  string channel_id = 2;
-}
-
-// ─── VOICE ──────────────────────────────────────────────────────────────────
-
-message VoiceState {
-  string user_id    = 1;
-  string channel_id = 2;
-  string state      = 3;
 }
 
 // ─── GUILDS ─────────────────────────────────────────────────────────────────
@@ -360,36 +283,14 @@ message PresenceEvent {
   optional string activity_text  = 5;
 }
 
-// ─── READ RECEIPT & TYPING ─────────────────────────────────────────────────
-
-message ReadReceipt {
-  string channel_id            = 1;
-  string last_read_message_id  = 2;
-  string user_id               = 3;
-}
-
-message TypingStart {
-  string channel_id = 1;
-}
+// ─── READ RECEIPT & TYPING (migrated to lnex.v5 chat group) ──────────────────
 
 // ─── AD-HOC RESPONSE / BROADCAST TYPES ──────────────────────────────────────
-
-message ReadReceiptBroadcast {
-  string channel_id           = 1;
-  string user_id              = 2;
-  string last_read_message_id = 3;
-}
 
 message UserRoleUpdate {
   string user_id   = 1;
   string guild_id  = 2;
   string color     = 3;
-}
-
-message TypingBroadcast {
-  string user_id   = 1;
-  string nickname  = 2;
-  string channel_id = 3;
 }
 
 message SimpleResponse {

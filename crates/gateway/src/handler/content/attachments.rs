@@ -167,7 +167,7 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 channel_id: Some(channel_id.clone()),
                 exclude_session: None,
                 target_session_id: None,
-                data: crate::net::outbound::ServerMessage::ChatMessage((msg).clone()),
+                data: crate::handler::chat::wire::chat_event(&msg),
             });
             response.attachment_id = id;
             response.mime = mime.into();

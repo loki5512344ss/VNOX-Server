@@ -2,6 +2,8 @@
 pub mod central;
 #[path = "channel/access.rs"]
 pub mod channel;
+#[path = "chat/mod.rs"]
+pub mod chat;
 #[path = "content/mod.rs"]
 pub mod content;
 #[path = "../dispatch/deliver.rs"]

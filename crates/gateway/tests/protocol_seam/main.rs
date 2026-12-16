@@ -4,6 +4,7 @@ mod support;
 use prost::Message;
 use support::*;
 use tokio::io::AsyncReadExt;
+use vnox_gateway::proto::v5;
 use vnox_gateway::{handler, net::io, proto::*};
 
 mod golden;
@@ -31,14 +32,12 @@ async fn join_chat_error_and_other_member_have_frozen_wire_bytes() {
         state: &s,
     };
     let mut events = s.broadcast.subscribe();
-    handler::dispatch(
+    handler::chat::handle(
         &mut ctx,
         &sid,
-        PacketId::JoinChannel,
-        &JoinChannelPayload {
+        v5::client_frame::Body::JoinChannel(v5::JoinChannel {
             channel_id: "general".into(),
-        }
-        .encode_to_vec(),
+        }),
         "127.0.0.1:9".parse().unwrap(),
     )
     .await
@@ -46,23 +45,23 @@ async fn join_chat_error_and_other_member_have_frozen_wire_bytes() {
     let joined = frame(&mut peer).await;
     assert_eq!(hex::encode(&joined), golden::JOIN);
     let _ = events.recv().await.unwrap();
-    let msg = ChatMessagePayload {
+    let msg = v5::SendChatMessage {
         message_id: "00000000-0000-4000-8000-000000000002".into(),
         channel_id: "general".into(),
         content: "hello".into(),
         timestamp: 123,
-        sender_id: "spoof".into(),
-        ..Default::default()
+        reply_to: None,
     };
-    handler::dispatch(
+    handler::chat::handle(
         &mut ctx,
         &sid,
-        PacketId::ChatMessage,
-        &msg.encode_to_vec(),
+        v5::client_frame::Body::SendChatMessage(msg),
         "127.0.0.1:9".parse().unwrap(),
     )
     .await
     .unwrap();
+    let result = frame(&mut peer).await;
+    assert_eq!(hex::encode(&result), golden::CHAT_RESULT);
     let event = events.recv().await.unwrap();
     let other = admit(&s, &db::actor("00000000-0000-4000-8000-000000000003", 2)).await;
     s.sessions.write().await.get_mut(&other).unwrap().channel_id = Some("general".into());
@@ -76,14 +75,12 @@ async fn join_chat_error_and_other_member_have_frozen_wire_bytes() {
     .await
     .unwrap();
     assert_eq!(hex::encode(frame(&mut recipient_peer).await), golden::CHAT);
-    handler::dispatch(
+    handler::chat::handle(
         &mut ctx,
         &sid,
-        PacketId::JoinChannel,
-        &JoinChannelPayload {
+        v5::client_frame::Body::JoinChannel(v5::JoinChannel {
             channel_id: "missing".into(),
-        }
-        .encode_to_vec(),
+        }),
         "127.0.0.1:9".parse().unwrap(),
     )
     .await

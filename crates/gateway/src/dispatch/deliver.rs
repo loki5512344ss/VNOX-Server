@@ -22,7 +22,7 @@ pub async fn deliver_frame(
         return Ok(());
     }
     let allowed = match &msg.data {
-        ServerMessage::ChannelCreate(_) | ServerMessage::ChannelEdit(_) => {
+        ServerMessage::ChannelCreatedEvent(_) | ServerMessage::ChannelEditedEvent(_) => {
             crate::handler::channel::may_deliver_metadata(state, session_id, &msg.data).await
         }
         ServerMessage::ForumChanged(event) => {

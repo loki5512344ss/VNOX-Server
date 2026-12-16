@@ -3,18 +3,9 @@ use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::DuplexStream;
 use vnox_gateway::{
     bootstrap::server_identity::ServerIdentity,
-    domain::{
-        channels,
-        config::Config,
-        session,
-        storage::Storage,
-    },
+    domain::{channels, config::Config, session, storage::Storage},
     handler::{self, Ctx},
-    net::{
-        io,
-        outbound::SessionSink,
-        state::State,
-    },
+    net::{io, outbound::SessionSink, state::State},
     proto::*,
 };
 pub use vnox_gateway::domain::storage::phase1::*;
@@ -138,6 +129,15 @@ impl Wire {
             vnox_gateway::handler::devices::handle(&mut ctx, sid, request_id, body)
                 .await
                 .unwrap();
+        } else if vnox_gateway::handler::chat::handles(&body) {
+            vnox_gateway::handler::chat::handle(
+                &mut ctx,
+                sid,
+                body,
+                "127.0.0.1:9".parse().unwrap(),
+            )
+            .await
+            .unwrap();
         } else {
             match body {
                 v5::client_frame::Body::BindInvite(request) => {

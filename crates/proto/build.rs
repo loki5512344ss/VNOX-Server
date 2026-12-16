@@ -11,6 +11,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "../../protocol/lnex/v5/devices/blobs.proto",
             "../../protocol/lnex/v5/devices/enrollment.proto",
             "../../protocol/lnex/v5/devices/voice.proto",
+            "../../protocol/lnex/v5/chat/chat.proto",
+            "../../protocol/lnex/v5/channels/channels.proto",
         ],
         &["../../protocol/"],
     )?;

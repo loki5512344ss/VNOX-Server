@@ -2,6 +2,15 @@ impl Wire {
     pub async fn dispatch_only(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
         self.dispatch_legacy(state, sid, pid, bytes).await;
     }
+    pub async fn receive_frame(&mut self) -> v5::ServerFrame {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            io::read_server_frame(&mut self.peer),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
     pub async fn receive(&mut self) -> (PacketId, Vec<u8>) {
         let (header, payload) = tokio::time::timeout(
             std::time::Duration::from_secs(3),

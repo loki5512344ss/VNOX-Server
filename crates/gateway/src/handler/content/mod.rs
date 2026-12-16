@@ -12,6 +12,3 @@ pub mod reaction;
 pub mod read_receipt;
 #[path = "receipts/typing.rs"]
 pub mod typing;
-
-pub use read_receipt::handle_read_receipt;
-pub use typing::handle_typing_start;

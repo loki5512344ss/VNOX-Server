@@ -1,60 +1,44 @@
 use anyhow::Result;
-use prost::Message;
 use tracing::{info, warn};
 
 use crate::{
     domain::{channels, session},
+    handler::chat::wire,
     net::state::State,
-    proto::{
-        ChannelCreatePayload, ChannelDeletePayload, ChannelListItem, ChannelListPayload,
-        ChannelStatePayload,
-    },
+    proto::v5,
 };
 
-/// Handle a ChannelCreate request — register a new channel in the store and
-/// broadcast the new ChannelState to all sessions so their sidebars update.
+/// Handle a CreateChannel request — register a new channel in the store and
+/// broadcast the new channel metadata to all sessions so their sidebars update.
 pub async fn handle_channel_create(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::CreateChannel,
     state: &State,
 ) -> Result<()> {
-    let req = ChannelCreatePayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
     };
 
-    // Validate kind.
-    let kind = match req.kind.as_str() {
-        "text" => channels::ChannelKind::Text,
-        "voice" => channels::ChannelKind::Voice,
-        "category" => channels::ChannelKind::Category,
-        "forum" => channels::ChannelKind::Forum,
-        other => {
-            warn!(
-                "channel_create from {}: invalid kind '{other}'",
-                sess.nickname
-            );
-            outbound
-                .send(crate::net::outbound::ServerMessage::Error(
-                    crate::proto::ErrorPayload {
-                        code: crate::proto::ErrorCode::InvalidPacket as u32,
-                        message: format!("invalid channel kind: {other}"),
-                    },
-                ))
-                .await?;
-            return Ok(());
-        }
+    let Some(kind) = wire::channel_kind_from_v5(req.kind) else {
+        warn!(
+            "channel_create from {}: invalid kind '{}'",
+            sess.nickname, req.kind
+        );
+        return outbound
+            .send(wire::error(
+                v5::ErrorCode::InvalidRequest,
+                "invalid channel kind",
+            ))
+            .await;
     };
 
     if !super::visible_kind(&kind, &sess) {
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::InvalidPacket as u32,
-                    message: "channel kind capability was not negotiated".into(),
-                },
+            .send(wire::error(
+                v5::ErrorCode::CapabilityRequired,
+                "channel kind capability was not negotiated",
             ))
             .await;
     }
@@ -77,38 +61,30 @@ pub async fn handle_channel_create(
         || channel_id.chars().any(char::is_control)
         || channel_name.chars().any(char::is_control)
     {
-        outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::InvalidPacket as u32,
-                    message: "channel_id is required".into(),
-                },
+        return outbound
+            .send(wire::error(
+                v5::ErrorCode::InvalidRequest,
+                "channel_id is required",
             ))
-            .await?;
-        return Ok(());
+            .await;
     }
 
-    // Limit channel-create rate (reuse the per-session token bucket — 1 token
-    // means 1 channel-create per rate window).
     if !state.rate_limiter.try_consume(session_id) {
         state.metrics.inc(&state.metrics.rate_limited_events);
         warn!("rate-limited channel_create from {}", sess.nickname);
-        outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::RateLimited as u32,
-                    message: "slow down — too many channel operations".into(),
-                },
+        return outbound
+            .send(wire::error_with_retry(
+                v5::ErrorCode::RateLimited,
+                "slow down — too many channel operations",
+                1000,
             ))
-            .await?;
-        return Ok(());
+            .await;
     }
 
     let access = state.access.write().await;
     if !super::may_manage_session(state, &sess, req.guild_id.as_deref()).await? {
         drop(access);
-        super::denied(outbound).await?;
-        return Ok(());
+        return super::denied(outbound).await;
     }
 
     let guild_id = req.guild_id.clone();
@@ -124,12 +100,7 @@ pub async fn handle_channel_create(
     {
         drop(access);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::InvalidPacket as u32,
-                    message: message.into(),
-                },
-            ))
+            .send(wire::error(v5::ErrorCode::InvalidRequest, message))
             .await;
     }
 
@@ -172,10 +143,10 @@ pub async fn handle_channel_create(
         super::notify_global(
             state,
             Some(session_id),
-            crate::net::outbound::ServerMessage::ChannelCreate(ChannelCreatePayload {
+            crate::net::outbound::ServerMessage::ChannelCreatedEvent(v5::ChannelCreatedEvent {
                 channel_id: channel_id.clone(),
                 channel_name: channel_name.clone(),
-                kind: kind.as_str().into(),
+                kind: wire::channel_kind_to_v5(&kind),
                 guild_id: None,
                 parent_id: parent_id.clone(),
                 position: req.position,
@@ -184,15 +155,12 @@ pub async fn handle_channel_create(
     }
     drop(access);
     if !created {
-        outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                    message: "channel already exists".into(),
-                },
+        return outbound
+            .send(wire::error(
+                v5::ErrorCode::Conflict,
+                "channel already exists",
             ))
-            .await?;
-        return Ok(());
+            .await;
     }
 
     info!(
@@ -203,11 +171,10 @@ pub async fn handle_channel_create(
         sess.nickname
     );
 
-    // Reply to creator with ChannelState (no members yet).
-    let sp = ChannelStatePayload {
+    let snapshot = v5::ChannelState {
         channel_id: channel_id.clone(),
         channel_name: channel_name.clone(),
-        kind: kind.as_str().into(),
+        kind: wire::channel_kind_to_v5(&kind),
         members: Vec::new(),
         voice_endpoint: state.config.voice.bind.clone(),
         guild_id: req.guild_id.clone(),
@@ -215,8 +182,10 @@ pub async fn handle_channel_create(
         position: req.position,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::ChannelState(
-            (sp).clone(),
+        .send(crate::net::outbound::ServerMessage::CreateChannelResult(
+            v5::CreateChannelResult {
+                channel: Some(snapshot),
+            },
         ))
         .await?;
 
@@ -225,12 +194,12 @@ pub async fn handle_channel_create(
             state,
             guild_id.as_deref(),
             Some(session_id),
-            crate::net::outbound::ServerMessage::ChannelCreate(ChannelCreatePayload {
-                channel_id: channel_id.clone(),
-                channel_name: channel_name.clone(),
-                kind: kind.as_str().into(),
+            crate::net::outbound::ServerMessage::ChannelCreatedEvent(v5::ChannelCreatedEvent {
+                channel_id,
+                channel_name,
+                kind: wire::channel_kind_to_v5(&kind),
                 guild_id: guild_id.clone(),
-                parent_id: parent_id.clone(),
+                parent_id,
                 position: req.position,
             }),
         )

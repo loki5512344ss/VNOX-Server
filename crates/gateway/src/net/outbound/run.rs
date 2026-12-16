@@ -159,6 +159,12 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         .await?;
                         if pid == PacketId::Disconnect { return Ok(()); }
                     }
+                    Some(body) if crate::handler::chat::handles(&body) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        crate::handler::chat::handle(&mut ctx, session_id, body, addr).await?;
+                    }
                     Some(body) if crate::handler::devices::handles(&body) => {
                         let mut outbound = SessionSink::new(stream, seq);
                         outbound.set_request_id(request_id);

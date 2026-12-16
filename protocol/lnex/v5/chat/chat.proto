@@ -1,0 +1,97 @@
+syntax = "proto3";
+package lnex.v5;
+
+message ChatMessage {
+  string message_id = 1;
+  string channel_id = 2;
+  string sender_id = 3;
+  string content = 4;
+  int64 timestamp = 5;
+  bool edited = 6;
+  optional string reply_to = 7;
+}
+
+message SendChatMessage {
+  string message_id = 1;
+  string channel_id = 2;
+  string content = 3;
+  int64 timestamp = 4;
+  optional string reply_to = 5;
+}
+message SendChatMessageResult { ChatMessage message = 1; }
+
+message ChatMessageEvent { ChatMessage message = 1; }
+
+message ChatHistoryEvent {
+  string channel_id = 1;
+  repeated ChatMessage messages = 2;
+}
+
+message AddReaction {
+  string message_id = 1;
+  string channel_id = 2;
+  string emoji = 3;
+}
+message AddReactionResult {}
+
+message RemoveReaction {
+  string message_id = 1;
+  string channel_id = 2;
+  string emoji = 3;
+}
+message RemoveReactionResult {}
+
+message ReactionAddedEvent {
+  string message_id = 1;
+  string channel_id = 2;
+  string emoji = 3;
+  string user_id = 4;
+}
+
+message ReactionRemovedEvent {
+  string message_id = 1;
+  string channel_id = 2;
+  string emoji = 3;
+  string user_id = 4;
+}
+
+message EditMessage {
+  string message_id = 1;
+  string channel_id = 2;
+  string content = 3;
+}
+message EditMessageResult {}
+
+message MessageEditedEvent { ChatMessage message = 1; }
+
+message DeleteMessage {
+  string message_id = 1;
+  string channel_id = 2;
+}
+message DeleteMessageResult {}
+
+message MessageDeletedEvent {
+  string message_id = 1;
+  string channel_id = 2;
+}
+
+message StartTyping { string channel_id = 1; }
+message StartTypingResult {}
+
+message TypingEvent {
+  string user_id = 1;
+  string nickname = 2;
+  string channel_id = 3;
+}
+
+message UpdateReadReceipt {
+  string channel_id = 1;
+  string last_read_message_id = 2;
+}
+message UpdateReadReceiptResult {}
+
+message ReadReceiptEvent {
+  string channel_id = 1;
+  string user_id = 2;
+  string last_read_message_id = 3;
+}

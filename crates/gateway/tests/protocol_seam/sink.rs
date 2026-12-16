@@ -26,16 +26,6 @@ async fn typed_legacy_packets_keep_their_historical_ids_and_bodies() {
         hex::encode(frame(&mut peer).await),
         "000000097a07087112030a0164"
     );
-    sink.send(ServerMessage::MessageEdit(ChatMessagePayload {
-        content: "edited".into(),
-        ..Default::default()
-    }))
-    .await
-    .unwrap();
-    assert_eq!(
-        hex::encode(frame(&mut peer).await),
-        "0000000e7a0c086812082206656469746564"
-    );
 }
 
 #[tokio::test]
