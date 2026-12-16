@@ -9,7 +9,7 @@ use crate::domain::rate_limit::RateLimiter;
 use crate::domain::{
     channels::ChannelStore, config::Config, session::SessionStore, storage::Storage,
 };
-use crate::proto::PresenceInfo;
+use crate::proto::v5::PresenceInfo;
 
 pub type VoiceMemberTx = tokio::sync::broadcast::Sender<String>;
 

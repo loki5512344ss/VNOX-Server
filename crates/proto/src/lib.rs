@@ -69,41 +69,11 @@ pub type GuildRoleListFetchPayload = GuildRoleListFetch;
 pub type GuildRoleInfoPayload = GuildRoleInfo;
 pub type GuildRoleListPayload = GuildRoleList;
 
-// DMs
-pub type DmStartPayload = DmStart;
-pub type DmStartResponsePayload = DmStartResponse;
-pub type DmMessagePayload = DmMessage;
-pub type DmHistoryPayload = DmHistory;
-pub type DmReadAckPayload = DmReadAck;
-
-// Friends
-pub type FriendRequestPayload = FriendRequest;
-pub type FriendAcceptPayload = FriendAccept;
-pub type FriendDeclinePayload = FriendDecline;
-pub type FriendRemovePayload = FriendRemove;
-pub type FriendListPayload = FriendList;
-pub type BlockUserPayload = BlockUser;
-pub type UnblockUserPayload = UnblockUser;
-pub type BlockListPayload = BlockList;
-pub type FriendEventPayload = FriendEvent;
-
-// Presence
-pub type PresenceUpdatePayload = PresenceUpdate;
-pub type PresenceSyncPayload = PresenceSync;
-pub type PresenceEventPayload = PresenceEvent;
-
 // Read/typing
 pub type ReadReceiptPayload = ReadReceipt;
 pub type TypingStartPayload = TypingStart;
-
-// E2EE
-pub type E2eeDmKeyExchangePayload = E2eeDmKeyExchange;
-pub type E2eeDmKeyExchangeAckPayload = E2eeDmKeyExchangeAck;
-pub type E2eeDmMessagePayload = E2eeDmMessage;
-pub type E2eeDmHistoryPayload = E2eeDmHistory;
 
 // Response types
 pub type ReadReceiptBroadcastPayload = ReadReceiptBroadcast;
 pub type UserRoleUpdatePayload = UserRoleUpdate;
 pub type TypingBroadcastPayload = TypingBroadcast;
-pub type SimpleResponsePayload = SimpleResponse;

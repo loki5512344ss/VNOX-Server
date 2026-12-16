@@ -1,50 +1,32 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::session,
+    handler::social::wire,
     net::state::{BroadcastMsg, State},
-    proto::{PresenceEventPayload, PresenceInfo, PresenceSyncPayload, PresenceUpdatePayload},
+    proto::v5,
 };
 
-fn valid_status(s: &str) -> bool {
-    matches!(
-        s,
-        "ONLINE" | "IDLE" | "DO_NOT_DISTURB" | "OFFLINE" | "INVISIBLE"
-    )
-}
-
-fn valid_activity_type(s: &str) -> bool {
-    matches!(
-        s,
-        "PLAYING" | "LISTENING" | "WATCHING" | "STREAMING" | "CUSTOM"
-    )
-}
-
 pub async fn handle_presence_update(
-    _outbound: &mut impl crate::net::outbound::MessageSink,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::UpdatePresence,
     state: &State,
 ) -> Result<()> {
-    let req = PresenceUpdatePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
 
-    let status = if valid_status(&req.status) {
-        req.status.clone()
-    } else {
-        "ONLINE".to_string()
-    };
+    let status = wire::update_status(req.status);
+    let status_db = wire::status_to_db(status as i32);
+    let activity = wire::activity_from_value(req.activity_type);
+    let activity_db = wire::activity_to_db(activity as i32);
 
-    let activity_type = req.activity_type.filter(|a| valid_activity_type(a));
-
-    let info = PresenceInfo {
+    let info = v5::PresenceInfo {
         user_id: sess.user_id.clone(),
         nickname: sess.nickname.clone(),
-        status: status.clone(),
-        activity_type: activity_type.clone(),
+        status: status as i32,
+        activity_type: activity as i32,
         activity_text: req.activity_text,
     };
 
@@ -59,8 +41,8 @@ pub async fn handle_presence_update(
         .save_presence(
             &sess.user_id,
             &sess.nickname,
-            &status,
-            activity_type.as_deref(),
+            status_db,
+            activity_db,
             info.activity_text.as_deref(),
         )
         .await
@@ -68,7 +50,7 @@ pub async fn handle_presence_update(
         tracing::warn!("failed to save presence: {e}");
     }
 
-    let event = PresenceEventPayload {
+    let event = v5::PresenceEvent {
         user_id: info.user_id,
         nickname: info.nickname,
         status: info.status,
@@ -80,9 +62,14 @@ pub async fn handle_presence_update(
         channel_id: None,
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: crate::net::outbound::ServerMessage::PresenceEvent((event).clone()),
+        data: crate::net::outbound::ServerMessage::PresenceEvent(event),
     });
 
+    outbound
+        .send(crate::net::outbound::ServerMessage::UpdatePresenceResult(
+            v5::UpdatePresenceResult {},
+        ))
+        .await?;
     Ok(())
 }
 
@@ -95,11 +82,11 @@ pub async fn handle_presence_sync(
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
 
-    let presences: Vec<PresenceInfo> = state.presences.read().await.values().cloned().collect();
+    let presences: Vec<v5::PresenceInfo> = state.presences.read().await.values().cloned().collect();
 
     outbound
-        .send(crate::net::outbound::ServerMessage::PresenceSync(
-            PresenceSyncPayload { presences },
+        .send(crate::net::outbound::ServerMessage::SyncPresenceResult(
+            v5::SyncPresenceResult { presences },
         ))
         .await?;
     Ok(())

@@ -9,7 +9,7 @@ use vnox_gateway::{
         session,
         storage::Storage,
     },
-    handler::{self, Ctx},
+    handler::{self, Ctx, devices, social},
     net::{
         io,
         outbound::SessionSink,
@@ -134,10 +134,10 @@ impl Wire {
             outbound: &mut outbound,
             state,
         };
-        if vnox_gateway::handler::devices::handles(&body) {
-            vnox_gateway::handler::devices::handle(&mut ctx, sid, request_id, body)
-                .await
-                .unwrap();
+        if social::handles(&body) {
+            social::handle(&mut ctx, sid, body).await.unwrap();
+        } else if devices::handles(&body) {
+            devices::handle(&mut ctx, sid, request_id, body).await.unwrap();
         } else {
             match body {
                 v5::client_frame::Body::BindInvite(request) => {

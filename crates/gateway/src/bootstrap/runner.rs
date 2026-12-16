@@ -11,7 +11,7 @@ use tracing::{debug, error, info, warn};
 use domain::storage::ChannelCache;
 use domain::{channels, config, session, storage};
 use net::state::{BroadcastMsg, State, VoiceMemberTx};
-use proto::{PresenceEventPayload, PresenceInfo};
+use proto::v5::PresenceInfo;
 
 struct ConnGuard(Arc<AtomicUsize>);
 
@@ -131,13 +131,16 @@ pub async fn run(cfg: Arc<config::Config>, voice_member_tx: Option<VoiceMemberTx
     if let Ok(rows) = state.storage.load_all_presences().await {
         let mut presences = state.presences.write().await;
         for row in rows {
+            let status = handler::social::wire::status_from_db(&row.status) as i32;
+            let activity_type =
+                handler::social::wire::activity_from_db(row.activity_type.as_deref()) as i32;
             presences.insert(
                 row.user_id.clone(),
                 PresenceInfo {
                     user_id: row.user_id,
                     nickname: row.nickname,
-                    status: row.status,
-                    activity_type: row.activity_type,
+                    status,
+                    activity_type,
                     activity_text: row.activity_text,
                 },
             );
