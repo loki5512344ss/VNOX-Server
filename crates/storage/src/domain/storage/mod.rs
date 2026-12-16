@@ -190,5 +190,8 @@ pub fn now_ms() -> i64 {
 #[path = "backend/migrations.rs"]
 mod migrations;
 
+#[path = "backend/columns.rs"]
+mod columns;
+
 #[path = "channels/repository.rs"]
 mod channel_repository;
