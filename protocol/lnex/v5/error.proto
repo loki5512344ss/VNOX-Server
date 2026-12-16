@@ -1,0 +1,31 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  INVALID_REQUEST = 1;
+  UNSUPPORTED_VERSION = 2;
+  AUTH_FAILED = 3;
+  SESSION_EXPIRED = 4;
+  FORBIDDEN = 5;
+  NOT_FOUND = 6;
+  CONFLICT = 7;
+  RATE_LIMITED = 8;
+  QUOTA_EXCEEDED = 9;
+  PAYLOAD_TOO_LARGE = 10;
+  NOT_SUPPORTED = 11;
+  CAPABILITY_REQUIRED = 12;
+  UNAVAILABLE = 13;
+  INTERNAL = 14;
+}
+
+message Error {
+  ErrorCode code = 1;
+  // At most 256 UTF-8 characters, for people and logs, never parsed.
+  string message = 2;
+  // Zero when not applicable; set for RATE_LIMITED and UNAVAILABLE.
+  uint32 retry_after_ms = 3;
+  // Set only with UNSUPPORTED_VERSION.
+  uint32 protocol_min = 4;
+  uint32 protocol_max = 5;
+}

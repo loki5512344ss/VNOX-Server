@@ -1,5 +1,6 @@
 mod framing;
 mod packet;
+pub mod v5;
 
 pub mod lnex {
     include!(concat!(env!("OUT_DIR"), "/lnex.rs"));

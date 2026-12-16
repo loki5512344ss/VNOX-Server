@@ -1,0 +1,48 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum Capability {
+  CAPABILITY_UNSPECIFIED = 0;
+  LIVE_PROFILES = 1;
+  NODE_SETTINGS = 2;
+  CHANNEL_STRUCTURE = 3;
+  FORUMS = 4;
+  DEVICE_DELIVERY = 5;
+  LIVEKIT_VOICE = 6;
+}
+
+message ServerHello {
+  uint32 protocol_min = 1;
+  uint32 protocol_max = 2;
+  repeated Capability capabilities = 3;
+  string node_name = 4;
+  bool private_mode = 5;
+  // Ed25519 public key, 32 bytes.
+  bytes server_pubkey = 6;
+  // 32 random bytes, valid for this connection only.
+  bytes challenge = 7;
+  // Ed25519, 64 bytes, over the server transcript.
+  bytes signature = 8;
+}
+
+message ClientAuth {
+  uint32 protocol_version = 1;
+  repeated Capability capabilities = 2;
+  // Ed25519 public key, 32 bytes.
+  bytes client_pubkey = 3;
+  // 1 to 64 characters after trimming.
+  string nickname = 4;
+  // Central account proof bound to client_pubkey.
+  bytes account_proof = 5;
+  // Ed25519, 64 bytes, over the client transcript.
+  bytes signature = 6;
+}
+
+message Session {
+  string session_id = 1;
+  string token = 2;
+  // Unix seconds.
+  int64 expires_at = 3;
+  bool node_admin = 4;
+  repeated Capability capabilities = 5;
+}
