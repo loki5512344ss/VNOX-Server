@@ -1,4 +1,5 @@
 use super::{BroadcastMsg, State, visible_kind};
+use crate::{domain::channels::ChannelKind, handler::chat::wire};
 
 pub(crate) fn notify_global(
     state: &State,
@@ -71,20 +72,21 @@ pub async fn may_deliver_metadata(
         return false;
     };
     let guild = match message {
-        crate::net::outbound::ServerMessage::ChannelCreate(message) => {
+        crate::net::outbound::ServerMessage::ChannelCreatedEvent(message) => {
             use crate::proto::v5::Capability;
-            if (message.kind == "category"
+            let kind = wire::channel_kind_from_v5(message.kind);
+            if (kind == Some(ChannelKind::Category)
                 && !recipient_session
                     .capabilities
                     .contains(&Capability::ChannelStructure))
-                || (message.kind == "forum"
+                || (kind == Some(ChannelKind::Forum)
                     && !recipient_session.capabilities.contains(&Capability::Forums))
             {
                 return false;
             }
             message.guild_id.clone()
         }
-        crate::net::outbound::ServerMessage::ChannelEdit(message) => {
+        crate::net::outbound::ServerMessage::ChannelEditedEvent(message) => {
             match crate::domain::channels::get_channel(&state.channels, &message.channel_id).await {
                 Some(channel) => {
                     if !visible_kind(&channel.kind, &recipient_session) {

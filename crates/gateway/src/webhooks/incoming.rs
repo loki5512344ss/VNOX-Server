@@ -155,7 +155,7 @@ pub async fn accept(
             channel_id: Some(msg.channel_id.clone()),
             exclude_session: None,
             target_session_id: None,
-            data: crate::net::outbound::ServerMessage::ChatMessage((msg).clone()),
+            data: crate::handler::chat::wire::chat_event(&msg),
         });
     }
     Ok(added)

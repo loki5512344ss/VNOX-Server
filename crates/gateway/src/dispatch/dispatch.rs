@@ -2,12 +2,8 @@ use anyhow::Result;
 use prost::Message;
 use tracing::debug;
 
-use crate::proto::{
-    ChatMessagePayload, JoinChannelPayload, LeaveChannelPayload, PacketId, PingPayload,
-    PongPayload, ReactionPayload,
-};
-
-use super::{Ctx, channel, content, guild};
+use super::{Ctx, content, guild};
+use crate::proto::{PacketId, PingPayload, PongPayload};
 
 pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
     ctx: &mut Ctx<'_, S>,
@@ -46,30 +42,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
                     timestamp: ping.timestamp,
                 }))
                 .await?;
-        }
-        PacketId::JoinChannel => {
-            let m = JoinChannelPayload::decode(payload)?;
-            channel::join(ctx.outbound, session_id, &m.channel_id, ctx.state, addr).await?;
-        }
-        PacketId::LeaveChannel => {
-            let m = LeaveChannelPayload::decode(payload)?;
-            channel::leave(ctx.outbound, session_id, &m.channel_id, ctx.state).await?;
-        }
-        PacketId::ChannelCreate => {
-            channel::handle_channel_create(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelDelete => {
-            channel::handle_channel_delete(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelEdit => {
-            channel::handle_channel_edit(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelList => {
-            channel::handle_channel_list(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChatMessage => {
-            let m = ChatMessagePayload::decode(payload)?;
-            content::chat::handle(session_id, m, ctx.state).await?;
         }
         PacketId::GuildCreate => {
             guild::handle_guild_create(ctx.outbound, session_id, payload, ctx.state).await?;
@@ -118,26 +90,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
         }
         PacketId::GuildRoleListFetch => {
             guild::handle_role_list_fetch(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::MessageReactionAdd => {
-            let m = ReactionPayload::decode(payload)?;
-            content::reaction::handle_reaction_add(session_id, m, ctx.state).await?;
-        }
-        PacketId::MessageReactionRemove => {
-            let m = ReactionPayload::decode(payload)?;
-            content::reaction::handle_reaction_remove(session_id, m, ctx.state).await?;
-        }
-        PacketId::MessageEdit => {
-            content::message_edit::handle_message_edit(session_id, payload, ctx.state).await?;
-        }
-        PacketId::MessageDelete => {
-            content::message_edit::handle_message_delete(session_id, payload, ctx.state).await?;
-        }
-        PacketId::TypingStart => {
-            content::handle_typing_start(session_id, payload, ctx.state).await?;
-        }
-        PacketId::ReadReceipt => {
-            content::handle_read_receipt(ctx.outbound, session_id, payload, ctx.state).await?;
         }
         PacketId::Disconnect => debug!("{addr} DISCONNECT"),
         other => debug!("{addr} unhandled {:?}", other),

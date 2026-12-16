@@ -7,10 +7,10 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
         channel_id: Some(channel.into()),
         exclude_session: None,
         target_session_id: Some(sid.clone()),
-        data: crate::net::outbound::ServerMessage::ChatHistory(ChatHistoryPayload {
-                channel_id: channel.into(),
-                messages: vec![],
-            }),
+        data: ServerMessage::ChatHistoryEvent(v5::ChatHistoryEvent {
+            channel_id: channel.into(),
+            messages: vec![],
+        }),
     };
     // The same queued target/channel envelope is deliverable while subscribed.
     let (mut stream, mut peer) = tokio::io::duplex(65536);
@@ -23,8 +23,12 @@ async fn queued_targeted_history_is_rechecked_after_leave_or_guild_revoke() {
     )
     .await
     .unwrap();
-    let (header, _) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(header.packet_id, PacketId::ChatHistory as u16);
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 0);
+    assert!(matches!(
+        frame.body,
+        Some(v5::server_frame::Body::ChatHistoryEvent(event)) if event.channel_id == "general"
+    ));
     assert_eq!(seq, 3);
 
     super::super::leave(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq), &sid, "general", &state)
@@ -118,7 +122,6 @@ async fn repeated_device_sessions_leave_only_after_last_subscription_in_either_o
 
 #[tokio::test]
 async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
-    use prost::Message;
     let (state, first) = fixture().await;
     let account = "c3ebd30f-6bb4-4c31-9016-bec57e986c93";
     {
@@ -138,9 +141,11 @@ async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
     join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &second.session_id, "general", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
-    let (header, payload) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(header.packet_id, PacketId::ChannelState as u16);
-    let snapshot = ChannelStatePayload::decode(payload.as_slice()).unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    let Some(v5::server_frame::Body::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
+    };
+    let snapshot = result.channel.unwrap();
     assert_eq!(snapshot.members.len(), 1);
     assert_eq!(snapshot.members[0].account_id, account);
     assert_eq!(
@@ -152,8 +157,6 @@ async fn snapshot_has_one_member_per_device_and_carries_central_profile() {
 
 #[tokio::test]
 async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avatars() {
-    use prost::Message;
-
     let (state, owner_sid) = fixture().await;
     {
         let mut sessions = state.sessions.write().await;
@@ -182,9 +185,11 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
     .await
     .unwrap();
 
-    let (header, payload) = io::read_packet(&mut peer).await.unwrap();
-    assert_eq!(header.packet_id, PacketId::ChannelState as u16);
-    let snapshot = ChannelStatePayload::decode(payload.as_slice()).unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    let Some(v5::server_frame::Body::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
+    };
+    let snapshot = result.channel.unwrap();
     let owner = snapshot
         .members
         .iter()
@@ -195,29 +200,22 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
     assert_eq!(owner.avatar_url, "/v1/avatars/owner-hash");
 
     let event = events.try_recv().unwrap();
-    let (packet, payload) = event_packet(&event.data);
-    assert_eq!(packet, PacketId::UserJoin);
-    let friend_join = UserJoinPayload::decode(payload.as_slice()).unwrap();
+    let v5::server_frame::Body::UserJoinEvent(friend_join) = event_body(&event.data) else {
+        panic!("expected UserJoinEvent");
+    };
     assert_eq!(friend_join.account_id, "friend-account");
     assert_eq!(friend_join.user_id, "friend-device");
     assert_eq!(friend_join.nickname, "Friend Name");
     assert_eq!(friend_join.avatar_url, "/v1/avatars/friend-hash");
 }
-use super::{
-    BroadcastMsg, ChannelStatePayload, ChatHistoryPayload, State, UserJoinPayload,
-    broadcast_leave, channels, join, session, set_channel,
+use super::{BroadcastMsg, State, broadcast_leave, channels, join, session, set_channel};
+use crate::{
+    net::{io, outbound::ServerMessage},
+    proto::{self, to_payload, v5},
 };
-use crate::{net::io, proto::{PacketId, to_payload}};
-fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+fn event_body(message: &ServerMessage) -> v5::server_frame::Body {
     let encoded = crate::net::outbound::encode(message, 0);
     let frame =
-        <crate::proto::v5::ServerFrame as prost::Message>::decode(&encoded[4..]).unwrap();
-    let Some(crate::proto::v5::server_frame::Body::Legacy(legacy)) = frame.body
-    else {
-        panic!("expected Legacy frame");
-    };
-    (
-        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
-        legacy.payload,
-    )
+        <v5::ServerFrame as prost::Message>::decode(&encoded[4..]).unwrap();
+    frame.body.expect("event body")
 }

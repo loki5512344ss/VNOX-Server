@@ -1,6 +1,6 @@
 #[tokio::test]
 async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_credentials() {
-    use crate::proto::{ChannelDeletePayload, ChannelEditPayload};
+    use crate::proto::v5;
     let (mut state, sid) = fixture().await;
     let guild = state
         .storage
@@ -21,11 +21,11 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
         .await
         .unwrap();
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    crate::handler::channel::handle_channel_edit(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&ChannelEditPayload {
+    crate::handler::channel::handle_channel_edit(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, v5::EditChannel {
             channel_id: "managed".into(),
             channel_name: "stolen".into(),
             ..Default::default()
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     assert_eq!(
@@ -35,9 +35,9 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
             .name,
         "Managed"
     );
-    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&ChannelDeletePayload {
+    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, v5::DeleteChannel {
             channel_id: "managed".into(),
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     assert!(
@@ -55,9 +55,9 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
     super::super::set_voice_channel(&state, &owner.session_id, Some("managed".into())).await;
     let (tx, mut rx) = tokio::sync::broadcast::channel(8);
     state.voice_member_tx = Some(tx);
-    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner.session_id, &to_payload(&ChannelDeletePayload {
+    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner.session_id, v5::DeleteChannel {
             channel_id: "managed".into(),
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     assert!(

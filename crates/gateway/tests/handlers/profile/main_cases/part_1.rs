@@ -69,19 +69,13 @@ fn proof(key: &[u8; 32], issued: i64, name: &str, avatar: &str) -> Vec<u8> {
     claims["avatar_url"] = serde_json::json!(avatar);
     account::tests::sign(claims)
 }
-fn packet(msg: &BroadcastMsg) -> PacketId {
-    event_packet(&msg.data).0
-}
-fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+fn legacy_packet(message: &crate::net::outbound::ServerMessage) -> Option<PacketId> {
     let encoded = crate::net::outbound::encode(message, 0);
-    let frame = proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
-    let Some(proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy frame");
+    let frame = crate::proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    let Some(crate::proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        return None;
     };
-    (
-        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
-        legacy.payload,
-    )
+    PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap())
 }
 
 #[tokio::test]
@@ -95,9 +89,15 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     crate::handler::channel::join(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
-    for _ in 0..2 {
-        io::read_packet(&mut a_client).await.unwrap();
-    }
+    let frame = io::read_server_frame(&mut a_client).await.unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(crate::proto::v5::server_frame::Body::JoinChannelResult(_))
+    ));
+    assert_eq!(
+        io::read_packet(&mut a_client).await.unwrap().0.packet_id,
+        PacketId::VoiceSession as u16
+    );
     assert!(voice_rx.try_recv().unwrap().contains("join"));
     channels::join(&state.channels, "voice", &b).await;
     state
@@ -125,20 +125,26 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     )
     .await
     .unwrap();
-    dispatch(
+    crate::handler::chat::handle(
         &mut ctx,
         &a,
-        PacketId::ChatMessage,
-        &to_payload(&proto::ChatMessage {
-            message_id: uuid::Uuid::new_v4().to_string(),
-            channel_id: "general".into(),
-            content: "fresh profile message".into(),
-            ..Default::default()
-        }),
+        crate::proto::v5::client_frame::Body::SendChatMessage(
+            crate::proto::v5::SendChatMessage {
+                message_id: uuid::Uuid::new_v4().to_string(),
+                channel_id: "general".into(),
+                content: "fresh profile message".into(),
+                ..Default::default()
+            },
+        ),
         "127.0.0.1:1".parse().unwrap(),
     )
     .await
     .unwrap();
+    let chat_result = io::read_server_frame(&mut a_client).await.unwrap();
+    assert!(matches!(
+        chat_result.body,
+        Some(crate::proto::v5::server_frame::Body::SendChatMessageResult(_))
+    ));
     assert_eq!(channels::members(&state.channels, "general").await, before);
     assert_eq!(
         state.sessions.read().await[&a].voice_channel_id.as_deref(),
@@ -151,22 +157,30 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let mut received = Vec::new();
     while let Ok(event) = events.try_recv() {
         assert!(!matches!(
-            packet(&event),
-            PacketId::UserJoin | PacketId::UserLeave | PacketId::Disconnect
+            event.data,
+            crate::net::outbound::ServerMessage::UserJoinEvent(_)
+                | crate::net::outbound::ServerMessage::UserLeaveEvent(_)
         ));
+        assert_ne!(legacy_packet(&event.data), Some(PacketId::Disconnect));
         if let crate::net::outbound::ServerMessage::ProfileUpdated(profile) = &event.data {
             assert!(!may_deliver(&state, &hidden, profile).await);
         }
         deliver_frame(&mut crate::net::outbound::SessionSink::new(&mut b_socket, &mut b_seq), &b, &event, &state)
             .await
             .unwrap();
-        received.push(packet(&event));
+        received.push(event.data);
     }
-    assert_eq!(received.last(), Some(&PacketId::ChatMessage));
+    assert!(matches!(
+        received.last(),
+        Some(crate::net::outbound::ServerMessage::ChatMessageEvent(_))
+    ));
     assert_eq!(
         received
             .iter()
-            .filter(|packet| **packet == PacketId::ProfileUpdated)
+            .filter(|message| matches!(
+                message,
+                crate::net::outbound::ServerMessage::ProfileUpdated(_)
+            ))
             .count(),
         2
     );
@@ -178,10 +192,12 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
         assert_eq!(profile.avatar_url, "/v1/avatars/new");
         assert_eq!(profile.user_id, hex::encode([9; 32]));
     }
-    assert_eq!(
-        io::read_packet(&mut b_client).await.unwrap().0.packet_id,
-        PacketId::ChatMessage as u16
-    );
+    let chat = io::read_server_frame(&mut b_client).await.unwrap();
+    assert_eq!(chat.request_id, 0);
+    assert!(matches!(
+        chat.body,
+        Some(crate::proto::v5::server_frame::Body::ChatMessageEvent(_))
+    ));
     crate::handler::channel::leave(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state)
         .await
         .unwrap();
@@ -196,8 +212,11 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     crate::handler::channel::join(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
-    let (_, snapshot) = io::read_packet(&mut a_client).await.unwrap();
-    let snapshot = proto::ChannelState::decode(snapshot.as_slice()).unwrap();
+    let frame = io::read_server_frame(&mut a_client).await.unwrap();
+    let Some(crate::proto::v5::server_frame::Body::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
+    };
+    let snapshot = result.channel.unwrap();
     assert_eq!(snapshot.members.len(), 2);
     assert_eq!(
         snapshot
@@ -213,10 +232,11 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
         PacketId::VoiceSession as u16
     );
     let join = std::iter::from_fn(|| events.try_recv().ok())
-        .find(|e| packet(e) == PacketId::UserJoin)
+        .find_map(|event| match event.data {
+            crate::net::outbound::ServerMessage::UserJoinEvent(join) => Some(join),
+            _ => None,
+        })
         .unwrap();
-    let (_, join_payload) = event_packet(&join.data);
-    let join = proto::UserJoin::decode(join_payload.as_slice()).unwrap();
     assert_eq!(join.nickname, "Newest Name");
     assert_eq!(join.avatar_url, "/v1/avatars/newest");
     assert_eq!(state.sessions.read().await.len(), 3);

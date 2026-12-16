@@ -26,25 +26,9 @@ pub type PongPayload = Pong;
 pub type ErrorPayload = Error;
 pub type DisconnectPayload = Disconnect;
 
-// Channels
-pub type JoinChannelPayload = JoinChannel;
-pub type LeaveChannelPayload = LeaveChannel;
-pub type ChannelStatePayload = ChannelState;
-pub type ChannelCreatePayload = ChannelCreate;
-pub type ChannelDeletePayload = ChannelDelete;
-pub type ChannelEditPayload = ChannelEdit;
-pub type ChannelListPayload = ChannelList;
-pub type UserJoinPayload = UserJoin;
-pub type UserLeavePayload = UserLeave;
-
+// Channels (v5: chat group)
 // Chat
 pub type ChatMessagePayload = ChatMessage;
-pub type ChatHistoryPayload = ChatHistory;
-pub type MessageEditPayload = MessageEdit;
-pub type MessageDeletePayload = MessageDelete;
-
-// Voice
-pub type VoiceStatePayload = VoiceState;
 
 // Guilds
 pub type GuildCreatePayload = GuildCreate;
@@ -69,11 +53,5 @@ pub type GuildRoleListFetchPayload = GuildRoleListFetch;
 pub type GuildRoleInfoPayload = GuildRoleInfo;
 pub type GuildRoleListPayload = GuildRoleList;
 
-// Read/typing
-pub type ReadReceiptPayload = ReadReceipt;
-pub type TypingStartPayload = TypingStart;
-
 // Response types
-pub type ReadReceiptBroadcastPayload = ReadReceiptBroadcast;
 pub type UserRoleUpdatePayload = UserRoleUpdate;
-pub type TypingBroadcastPayload = TypingBroadcast;

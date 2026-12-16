@@ -1,31 +1,38 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::session,
-    net::state::{BroadcastMsg, State},
-    proto::{TypingBroadcastPayload, TypingStartPayload},
+    handler::chat::wire,
+    net::{
+        outbound::ServerMessage,
+        state::{BroadcastMsg, State},
+    },
+    proto::v5,
 };
 
-pub async fn handle_typing_start(session_id: &str, payload: &[u8], state: &State) -> Result<()> {
-    let req = TypingStartPayload::decode(payload)?;
-    let sess = match session::get(&state.sessions, session_id).await {
-        Some(s) => s,
-        None => return Ok(()),
+pub async fn handle_typing_start(
+    outbound: &mut impl crate::net::outbound::MessageSink,
+    session_id: &str,
+    request: v5::StartTyping,
+    state: &State,
+) -> Result<()> {
+    let Some(sess) = session::get(&state.sessions, session_id).await else {
+        return outbound
+            .send(wire::error(v5::ErrorCode::AuthFailed, "session not found"))
+            .await;
     };
-
-    let data = TypingBroadcastPayload {
-        user_id: sess.user_id.clone(),
-        nickname: sess.nickname.clone(),
-        channel_id: req.channel_id.clone(),
+    let event = v5::TypingEvent {
+        user_id: sess.user_id,
+        nickname: sess.nickname,
+        channel_id: request.channel_id.clone(),
     };
-
     let _ = state.broadcast.send(BroadcastMsg {
-        channel_id: Some(req.channel_id),
+        channel_id: Some(request.channel_id),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: crate::net::outbound::ServerMessage::TypingStart((data).clone()),
+        data: ServerMessage::TypingEvent(event),
     });
-
-    Ok(())
+    outbound
+        .send(ServerMessage::StartTypingResult(v5::StartTypingResult {}))
+        .await
 }
