@@ -46,6 +46,8 @@ pub struct State {
     pub e2ee_keys: Arc<RwLock<HashMap<String, Vec<u8>>>>,
     /// Embedded Central local issuer; `None` in external mode.
     pub central_issuer: Option<Arc<crate::central::Issuer>>,
+    /// LiveKit room generation counters for MediaSession token issuance.
+    pub livekit: Arc<crate::media::livekit::Runtime>,
 }
 
 impl State {
@@ -89,6 +91,7 @@ impl State {
             voice_member_tx,
             e2ee_keys: Arc::new(RwLock::new(HashMap::new())),
             central_issuer: None,
+            livekit: Arc::new(crate::media::livekit::Runtime::new()),
         }
     }
 

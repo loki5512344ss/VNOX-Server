@@ -50,6 +50,7 @@ async fn real_session_loop_keeps_monotonic_framing_after_application_errors() {
             channel_structure: true,
             forums: true,
             lnex_phase1: true,
+            livekit_voice_v1: false,
         }
         .encode_to_vec(),
     )

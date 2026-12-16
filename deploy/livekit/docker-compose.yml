@@ -1,0 +1,20 @@
+# Self-hosted LiveKit next to the Vnox gateway.
+# Run deploy/livekit/install.sh first: it generates ./livekit.yaml (API keys)
+# and ./certs/ (Let's Encrypt certificate on the server IP).
+#
+#   docker compose -f deploy/livekit/docker-compose.yml up -d
+#
+# The checked-in dev/livekit.yml uses DEV keys for local testing only.
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: vnox-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml"]
+    ports:
+      - "7880:7880"     # WSS/HTTP endpoint (clients connect here)
+      - "7881:7881"     # RTC TCP
+      - "7882:7882/udp" # RTC UDP
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+      - ./certs:/certs:ro

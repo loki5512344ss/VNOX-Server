@@ -85,6 +85,7 @@ impl Wire {
                 channel_structure: true,
                 forums: true,
                 lnex_phase1: enabled,
+                livekit_voice_v1: false,
             }
             .encode_to_vec(),
             "127.0.0.1:9".parse().unwrap(),

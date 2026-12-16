@@ -39,3 +39,14 @@ sqlite_path = "./dev/data/vnox.db"
 
 [server]
 mode = "private"
+
+# Self-hosted LiveKit server for browser-grade voice (WSS). When this section is
+# absent or enabled = false, the gateway does not advertise livekit_voice_v1 and
+# answers MediaSessionRequest (0x0258) with a not-supported error.
+# api_secret signs the access tokens (HS256) — keep this file out of git and
+# restrict its permissions on a public host.
+# [livekit]
+# url = "wss://203.0.113.10:7880"        # or wss://[2001:db8::1]:7880 for IPv6
+# api_key = "devkey"
+# api_secret = "change-me-long-random-secret"
+# enabled = true

@@ -39,6 +39,8 @@ message Session {
   bool channel_structure = 7;
   bool forums = 8;
   bool lnex_phase1 = 9;
+  // LiveKit voice (MediaSession) support. Absent when no LiveKit server is configured.
+  bool livekit_voice_v1 = 10;
 }
 
 // ─── KEEPALIVE ──────────────────────────────────────────────────────────────
@@ -501,7 +503,7 @@ message ProfileUpdated {
 }
 
 // Optional post-SESSION feature report; no AUTH transcript extension.
-message ClientFeatures { bool node_settings = 1; bool channel_structure = 2; bool forums = 3; bool lnex_phase1 = 4; }
+message ClientFeatures { bool node_settings = 1; bool channel_structure = 2; bool forums = 3; bool lnex_phase1 = 4; bool livekit_voice_v1 = 5; }
 message NodeSettingsRequest { string request_id = 1; bool update = 2; string display_name = 3; string description = 4; }
 message NodeSettingsResult { string request_id = 1; string display_name = 2; string description = 3; uint32 error_code = 4; string error = 5; }
 enum ForumOperation {
@@ -540,6 +542,7 @@ enum Phase1ErrorCode {
   PHASE1_ERROR_CODE_QUOTA_EXCEEDED = 9;
   PHASE1_ERROR_CODE_RATE_LIMITED = 10;
   PHASE1_ERROR_CODE_INTERNAL = 11;
+  PHASE1_ERROR_CODE_NOT_SUPPORTED = 12;
 }
 message Phase1Error { Phase1ErrorCode code = 1; string message = 2; }
 message DeviceBundle { bytes identity_ed25519 = 1; bytes identity_curve25519 = 2; }
@@ -597,3 +600,22 @@ message OpaqueBlobResult { string request_id = 1; oneof outcome { OpaqueBlobRepl
 message InviteBind { string code = 1; bytes device_public_key = 2; }
 message InviteBindReply { string account_id = 1; bytes account_proof = 2; }
 message InviteResult { string request_id = 1; oneof outcome { InviteBindReply result = 2; Phase1Error error = 3; } }
+
+// ─── LIVEKIT MEDIA SESSION (additive, LNEx v4) ──────────────────────────────
+// Contract: docs/02-protocol/livekit-token.md. Packets 0x0258/0x0259 are sent
+// only after the livekit_voice_v1 capability was negotiated in both directions.
+
+message MediaSessionRequest { string request_id = 1; string channel_id = 2; }
+message MediaSessionReply {
+  string channel_id = 1;
+  string url = 2;          // wss://… LiveKit endpoint
+  string token = 3;        // LiveKit AccessToken JWT, one room
+  string room = 4;
+  string participant_identity = 5;
+  uint64 expires_at = 6;   // unix seconds
+  uint64 generation = 7;   // room generation, for revocation checks
+}
+message MediaSessionResult {
+  string request_id = 1;
+  oneof outcome { MediaSessionReply result = 2; Phase1Error error = 3; }
+}

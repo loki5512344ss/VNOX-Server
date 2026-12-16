@@ -7,3 +7,7 @@ dev/data/
 .env
 .env.*
 !.env.example
+
+# LiveKit deploy secrets: generated API keys and IP certificates stay outside Git.
+deploy/livekit/livekit.yaml
+deploy/livekit/certs/

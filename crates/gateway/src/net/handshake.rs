@@ -199,6 +199,7 @@ pub async fn run(
         channel_structure: true,
         forums: true,
         lnex_phase1: true,
+        livekit_voice_v1: state.config.livekit.active().is_some(),
         node_admin: state.config.gateway.is_node_admin(&sess.account_id)
             || state
                 .storage

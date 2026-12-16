@@ -95,4 +95,5 @@ messages! {
     ToDeviceResult(ToDeviceResult) => ToDeviceResult,
     OpaqueBlobResult(OpaqueBlobResult) => OpaqueBlobResult,
     InviteResult(InviteResult) => InviteResult,
+    MediaSessionResult(MediaSessionResult) => MediaSessionResult,
 }

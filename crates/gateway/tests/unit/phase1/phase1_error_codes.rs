@@ -17,6 +17,7 @@ fn phase1_error_names_keep_original_numeric_wire_codes() {
         Code::QuotaExceeded,
         Code::RateLimited,
         Code::Internal,
+        Code::NotSupported,
     ];
     for (number, name, wire) in [
         (0, "PHASE1_ERROR_CODE_UNSPECIFIED", &[][..]),
@@ -31,6 +32,7 @@ fn phase1_error_names_keep_original_numeric_wire_codes() {
         (9, "PHASE1_ERROR_CODE_QUOTA_EXCEEDED", &[8, 9][..]),
         (10, "PHASE1_ERROR_CODE_RATE_LIMITED", &[8, 10][..]),
         (11, "PHASE1_ERROR_CODE_INTERNAL", &[8, 11][..]),
+        (12, "PHASE1_ERROR_CODE_NOT_SUPPORTED", &[8, 12][..]),
     ] {
         let variant = Phase1ErrorCode::try_from(number).unwrap();
         assert_eq!(variants[usize::try_from(number).unwrap()], variant);
@@ -43,6 +45,6 @@ fn phase1_error_names_keep_original_numeric_wire_codes() {
         assert_eq!(error.encode_to_vec(), wire);
         assert_eq!(Phase1Error::decode(wire).unwrap(), error);
     }
-    assert!(Phase1ErrorCode::try_from(12).is_err());
+    assert!(Phase1ErrorCode::try_from(13).is_err());
     assert!(Phase1ErrorCode::from_str_name("PHASE1_ERROR_INVALID_REQUEST").is_none());
 }

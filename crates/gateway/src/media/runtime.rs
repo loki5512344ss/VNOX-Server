@@ -243,6 +243,9 @@ impl Runtime {
 #[path = "../../tests/unit/media/media.rs"]
 mod tests;
 
+#[path = "livekit/mod.rs"]
+pub mod livekit;
+
 #[path = "signalling/validation.rs"]
 mod validation;
 use validation::{send, validate};

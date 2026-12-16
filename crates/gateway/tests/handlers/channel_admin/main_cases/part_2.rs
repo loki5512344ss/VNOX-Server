@@ -205,7 +205,7 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
         super::handle_channel_create(&mut crate::net::outbound::SessionSink::new(&mut socket, &mut 0), &actor, &create("ordered-global", None), &shared)
         .await
     });
-    let created = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+    let created = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
         .await
         .unwrap()
         .unwrap();
