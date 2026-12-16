@@ -1,10 +1,9 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::session,
     net::state::State,
-    proto::{FriendAcceptPayload, FriendEventPayload, FriendRequestPayload},
+    proto::v5::{self, FriendEventType},
 };
 
 use super::send_err;
@@ -12,10 +11,9 @@ use super::send_err;
 pub async fn handle_friend_request(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::RequestFriend,
     state: &State,
 ) -> Result<()> {
-    let req = FriendRequestPayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -62,17 +60,17 @@ pub async fn handle_friend_request(
         return Ok(());
     }
 
-    let ev = FriendEventPayload {
-        event: "REQUEST_RECEIVED".into(),
+    let ev = v5::FriendEvent {
+        event: FriendEventType::RequestReceived as i32,
         user_id: sess.user_id.clone(),
         nickname: Some(sess.nickname.clone()),
     };
     super::notify_user(state, &req.to_user_id, &ev).await;
 
     outbound
-        .send(crate::net::outbound::ServerMessage::FriendRequest(
-            FriendRequestPayload {
-                to_user_id: req.to_user_id.clone(),
+        .send(crate::net::outbound::ServerMessage::RequestFriendResult(
+            v5::RequestFriendResult {
+                to_user_id: req.to_user_id,
             },
         ))
         .await?;
@@ -82,10 +80,9 @@ pub async fn handle_friend_request(
 pub async fn handle_friend_accept(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::AcceptFriend,
     state: &State,
 ) -> Result<()> {
-    let req = FriendAcceptPayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -104,17 +101,17 @@ pub async fn handle_friend_accept(
         return Ok(());
     }
 
-    let ev = FriendEventPayload {
-        event: "REQUEST_ACCEPTED".into(),
+    let ev = v5::FriendEvent {
+        event: FriendEventType::RequestAccepted as i32,
         user_id: sess.user_id.clone(),
         nickname: Some(sess.nickname.clone()),
     };
     super::notify_user(state, &req.from_user_id, &ev).await;
 
     outbound
-        .send(crate::net::outbound::ServerMessage::FriendAccept(
-            FriendAcceptPayload {
-                from_user_id: req.from_user_id.clone(),
+        .send(crate::net::outbound::ServerMessage::AcceptFriendResult(
+            v5::AcceptFriendResult {
+                from_user_id: req.from_user_id,
             },
         ))
         .await?;

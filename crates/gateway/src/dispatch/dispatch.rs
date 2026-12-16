@@ -7,7 +7,7 @@ use crate::proto::{
     PongPayload, ReactionPayload,
 };
 
-use super::{Ctx, channel, content, direct_message, e2ee, friends, guild};
+use super::{Ctx, channel, content, guild};
 
 pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
     ctx: &mut Ctx<'_, S>,
@@ -71,19 +71,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
             let m = ChatMessagePayload::decode(payload)?;
             content::chat::handle(session_id, m, ctx.state).await?;
         }
-        PacketId::DmStart => {
-            direct_message::handle_dm_start(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmMessage => {
-            direct_message::handle_dm_message(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmHistory => {
-            direct_message::handle_dm_history(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmReadAck => {
-            direct_message::handle_dm_read_ack(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
         PacketId::GuildCreate => {
             guild::handle_guild_create(ctx.outbound, session_id, payload, ctx.state).await?;
         }
@@ -132,37 +119,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
         PacketId::GuildRoleListFetch => {
             guild::handle_role_list_fetch(ctx.outbound, session_id, payload, ctx.state).await?;
         }
-        PacketId::PresenceUpdate => {
-            content::presence::handle_presence_update(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
-        PacketId::PresenceSync => {
-            content::presence::handle_presence_sync(ctx.outbound, session_id, ctx.state).await?;
-        }
-        PacketId::FriendRequest => {
-            friends::handle_friend_request(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendAccept => {
-            friends::handle_friend_accept(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendDecline => {
-            friends::handle_friend_decline(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendRemove => {
-            friends::handle_friend_remove(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendList => {
-            friends::handle_friend_list(ctx.outbound, session_id, ctx.state).await?;
-        }
-        PacketId::BlockUser => {
-            friends::handle_block_user(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::UnblockUser => {
-            friends::handle_unblock_user(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::BlockList => {
-            friends::handle_block_list(ctx.outbound, session_id, ctx.state).await?;
-        }
         PacketId::MessageReactionAdd => {
             let m = ReactionPayload::decode(payload)?;
             content::reaction::handle_reaction_add(session_id, m, ctx.state).await?;
@@ -182,19 +138,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
         }
         PacketId::ReadReceipt => {
             content::handle_read_receipt(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmKeyExchange => {
-            e2ee::handle_e2ee_key_exchange(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmKeyExchangeAck => {
-            e2ee::handle_e2ee_key_exchange_ack(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
-        PacketId::E2eeDmMessage => {
-            e2ee::handle_e2ee_dm_message(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmHistory => {
-            e2ee::handle_e2ee_dm_history(ctx.outbound, session_id, payload, ctx.state).await?;
         }
         PacketId::Disconnect => debug!("{addr} DISCONNECT"),
         other => debug!("{addr} unhandled {:?}", other),

@@ -1,0 +1,50 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum PresenceStatus {
+  PRESENCE_STATUS_UNSPECIFIED = 0;
+  ONLINE = 1;
+  IDLE = 2;
+  DO_NOT_DISTURB = 3;
+  OFFLINE = 4;
+  INVISIBLE = 5;
+}
+
+enum PresenceActivityType {
+  PRESENCE_ACTIVITY_TYPE_UNSPECIFIED = 0;
+  PLAYING = 1;
+  LISTENING = 2;
+  WATCHING = 3;
+  STREAMING = 4;
+  CUSTOM = 5;
+}
+
+message UpdatePresence {
+  PresenceStatus status = 1;
+  PresenceActivityType activity_type = 2;
+  optional string activity_text = 3;
+}
+
+message UpdatePresenceResult {}
+
+message PresenceInfo {
+  string user_id = 1;
+  string nickname = 2;
+  PresenceStatus status = 3;
+  PresenceActivityType activity_type = 4;
+  optional string activity_text = 5;
+}
+
+message SyncPresence {}
+
+message SyncPresenceResult {
+  repeated PresenceInfo presences = 1;
+}
+
+message PresenceEvent {
+  string user_id = 1;
+  string nickname = 2;
+  PresenceStatus status = 3;
+  PresenceActivityType activity_type = 4;
+  optional string activity_text = 5;
+}

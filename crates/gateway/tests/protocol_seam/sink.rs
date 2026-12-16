@@ -15,17 +15,6 @@ async fn typed_legacy_packets_keep_their_historical_ids_and_bodies() {
     .await
     .unwrap();
     assert_eq!(hex::encode(frame(&mut peer).await), golden::SESSION);
-    sink.send(ServerMessage::DmReadAck).await.unwrap();
-    assert_eq!(hex::encode(frame(&mut peer).await), golden::ACK);
-    sink.send(ServerMessage::E2eeDmKeyExchangeAccepted(
-        E2eeDmKeyExchangeAckPayload { dm_id: "d".into() },
-    ))
-    .await
-    .unwrap();
-    assert_eq!(
-        hex::encode(frame(&mut peer).await),
-        "000000097a07087112030a0164"
-    );
     sink.send(ServerMessage::MessageEdit(ChatMessagePayload {
         content: "edited".into(),
         ..Default::default()

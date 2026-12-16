@@ -1,7 +1,7 @@
 use anyhow::Result;
 use sqlx::AssertSqlSafe;
 
-use crate::proto::E2eeDmMessagePayload;
+use crate::proto::v5::E2eeDmMessage;
 
 use super::Pool;
 
@@ -19,7 +19,7 @@ impl super::Storage {
         dm_id: &str,
         sender_id: &str,
         ciphertext: &[u8],
-    ) -> Result<E2eeDmMessagePayload> {
+    ) -> Result<E2eeDmMessage> {
         let msg_id = uuid::Uuid::new_v4().to_string();
         let ts = super::now_ms();
         match &self.pool {
@@ -58,7 +58,7 @@ impl super::Storage {
                     .await?;
             }
         }
-        Ok(E2eeDmMessagePayload {
+        Ok(E2eeDmMessage {
             dm_id: dm_id.to_string(),
             sender_id: sender_id.to_string(),
             ciphertext: ciphertext.to_vec(),
@@ -70,7 +70,7 @@ impl super::Storage {
         &self,
         dm_id: &str,
         limit: i64,
-    ) -> Result<Vec<E2eeDmMessagePayload>> {
+    ) -> Result<Vec<E2eeDmMessage>> {
         let rows = match &self.pool {
             Pool::Sqlite(p) => {
                 let sql = AssertSqlSafe(
@@ -99,7 +99,7 @@ impl super::Storage {
         };
         Ok(rows
             .into_iter()
-            .map(|r| E2eeDmMessagePayload {
+            .map(|r| E2eeDmMessage {
                 dm_id: r.dm_id,
                 sender_id: r.sender_id,
                 ciphertext: r.ciphertext,

@@ -112,8 +112,4 @@ async fn session_and_legacy_ack_framing_have_frozen_bytes() {
     .await
     .unwrap();
     assert_eq!(hex::encode(frame(&mut peer).await), golden::SESSION);
-    io::send_frame(&mut server, PacketId::DmReadAck, &mut seq, b"{}")
-        .await
-        .unwrap();
-    assert_eq!(hex::encode(frame(&mut peer).await), golden::ACK);
 }

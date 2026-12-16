@@ -24,6 +24,8 @@ pub mod guild;
 pub mod node_settings;
 #[path = "social/profile/profile.rs"]
 pub mod profile;
+#[path = "social/mod.rs"]
+pub mod social;
 
 pub use crate::net::outbound::run_session;
 pub use dispatch::dispatch;
