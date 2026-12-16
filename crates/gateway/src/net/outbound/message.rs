@@ -1,31 +1,27 @@
-//! All current outbound control packets, with their generated protobuf bodies.
+//! Typed outbound control messages. Migrated bodies travel directly in v5 frames;
+//! the remaining not-yet-migrated packets stay in the temporary `LegacyPacket` body.
 use crate::proto::{self, PacketId, v5};
 use prost::Message;
 
 macro_rules! messages {
-    ($($variant:ident($body:ident) => $id:ident),* $(,)?) => {
+    (
+        legacy: $($variant:ident($body:ident) => $id:ident),* $(,)? ;
+        responses: $($rvar:ident($rbody:ident) => $rout:ident),* $(,)? ;
+        pushes: $($pvar:ident($pbody:ident) => $pout:ident),* $(,)?
+    ) => {
+        #[allow(
+            clippy::large_enum_variant,
+            reason = "outbound control events include nested forum schemas"
+        )]
         #[derive(Clone, Debug)]
         pub enum ServerMessage {
             $($variant(proto::$body),)*
-            /// Box the large nested topic/post event to keep queued messages small.
-            ForumChanged(Box<proto::ForumChanged>),
             /// Historical acknowledgement is literally `{}` on the wire.
             DmReadAck,
             /// Top-level v5 error body.
             ErrorV5(v5::Error),
-            RegisterDeviceResult(v5::RegisterDeviceResult),
-            ListDevicesResult(v5::ListDevicesResult),
-            PublishPrekeysResult(v5::PublishPrekeysResult),
-            ClaimPrekeyResult(v5::ClaimPrekeyResult),
-            CountPrekeysResult(v5::CountPrekeysResult),
-            SendToDeviceResult(v5::SendToDeviceResult),
-            PullToDeviceResult(v5::PullToDeviceResult),
-            AckToDeviceResult(v5::AckToDeviceResult),
-            PutBlobResult(v5::PutBlobResult),
-            GetBlobResult(v5::GetBlobResult),
-            DeleteBlobResult(v5::DeleteBlobResult),
-            BindInviteResult(v5::BindInviteResult),
-            MediaSession(v5::MediaSession),
+            $($rvar(v5::$rbody),)*
+            $($pvar(v5::$pbody),)*
         }
         impl ServerMessage {
             fn legacy_payload(&self) -> Option<(PacketId, Vec<u8>)> {
@@ -33,26 +29,19 @@ macro_rules! messages {
                     $(
                         Self::$variant(body) => Some((PacketId::$id, body.encode_to_vec())),
                     )*
-                    Self::ForumChanged(body) => {
-                        Some((PacketId::ForumChanged, body.encode_to_vec()))
-                    }
                     Self::DmReadAck => Some((PacketId::DmReadAck, b"{}".to_vec())),
                     _ => None,
                 }
             }
 
-            /// Convert a typed message into its v5 envelope. Errors and Pong use
-            /// their v5 bodies; migrated device/voice results use their own bodies;
-            /// all not yet migrated messages travel in the temporary LegacyPacket.
+            /// Convert a typed message into its v5 envelope. Responses echo the request
+            /// id; pushed events always carry `request_id = 0`.
             pub(crate) fn server_frame(&self, request_id: u64) -> v5::ServerFrame {
                 use v5::server_frame::Body as Out;
                 match self {
-                    Self::Pong(pong) => v5::ServerFrame {
-                        request_id,
-                        body: Some(Out::Pong(v5::Pong {
-                            timestamp: pong.timestamp,
-                        })),
-                    },
+                    Self::Pong(pong) => result_frame(request_id, Out::Pong(v5::Pong {
+                        timestamp: pong.timestamp,
+                    })),
                     Self::Error(error) => {
                         let code = proto::ErrorCode::from_u32(error.code)
                             .map(v5::codes::from_v4)
@@ -72,19 +61,12 @@ macro_rules! messages {
                         request_id,
                         body: Some(Out::Error(error.clone())),
                     },
-                    Self::RegisterDeviceResult(r) => result_frame(request_id, Out::RegisterDeviceResult(r.clone())),
-                    Self::ListDevicesResult(r) => result_frame(request_id, Out::ListDevicesResult(r.clone())),
-                    Self::PublishPrekeysResult(r) => result_frame(request_id, Out::PublishPrekeysResult(r.clone())),
-                    Self::ClaimPrekeyResult(r) => result_frame(request_id, Out::ClaimPrekeyResult(r.clone())),
-                    Self::CountPrekeysResult(r) => result_frame(request_id, Out::CountPrekeysResult(r.clone())),
-                    Self::SendToDeviceResult(r) => result_frame(request_id, Out::SendToDeviceResult(r.clone())),
-                    Self::PullToDeviceResult(r) => result_frame(request_id, Out::PullToDeviceResult(r.clone())),
-                    Self::AckToDeviceResult(r) => result_frame(request_id, Out::AckToDeviceResult(r.clone())),
-                    Self::PutBlobResult(r) => result_frame(request_id, Out::PutBlobResult(r.clone())),
-                    Self::GetBlobResult(r) => result_frame(request_id, Out::GetBlobResult(r.clone())),
-                    Self::DeleteBlobResult(r) => result_frame(request_id, Out::DeleteBlobResult(r.clone())),
-                    Self::BindInviteResult(r) => result_frame(request_id, Out::BindInviteResult(r.clone())),
-                    Self::MediaSession(r) => result_frame(request_id, Out::MediaSession(r.clone())),
+                    $(
+                        Self::$rvar(result) => result_frame(request_id, Out::$rout(result.clone())),
+                    )*
+                    $(
+                        Self::$pvar(event) => result_frame(0, Out::$pout(event.clone())),
+                    )*
                     _ => {
                         if let Some((id, payload)) = self.legacy_payload() {
                             v5::ServerFrame {
@@ -121,11 +103,10 @@ fn result_frame(request_id: u64, body: v5::server_frame::Body) -> v5::ServerFram
 }
 
 messages! {
-    Hello(Hello) => Hello,
+    legacy:
     Session(Session) => Session,
-    Error(Error) => Error,
     Pong(Pong) => Pong,
-    VoiceSession(VoiceSession) => VoiceSession,
+    Error(Error) => Error,
     VoiceState(VoiceState) => VoiceState,
     ChannelState(ChannelState) => ChannelState,
     ChannelCreate(ChannelCreate) => ChannelCreate,
@@ -149,23 +130,6 @@ messages! {
     E2eeDmKeyExchangeAck(E2eeDmKeyExchangeAck) => E2eeDmKeyExchangeAck,
     E2eeDmMessage(E2eeDmMessage) => E2eeDmMessage,
     E2eeDmHistory(E2eeDmHistory) => E2eeDmHistory,
-    GuildCreate(GuildInfo) => GuildCreate,
-    GuildDelete(GuildDelete) => GuildDelete,
-    GuildList(GuildList) => GuildList,
-    GuildMemberJoin(GuildMemberJoin) => GuildMemberJoin,
-    GuildMemberLeave(GuildMemberLeave) => GuildMemberLeave,
-    GuildMemberKick(GuildMemberKick) => GuildMemberKick,
-    UserRoleUpdate(UserRoleUpdate) => UserRoleUpdate,
-    RoleCreate(RoleCreate) => RoleCreate,
-    RoleDelete(RoleDelete) => RoleDelete,
-    InviteCreate(InviteInfo) => InviteCreate,
-    InviteAccept(InviteAccept) => InviteAccept,
-    InviteDelete(InviteDelete) => InviteDelete,
-    GuildAuditLog(GuildAuditLog) => GuildAuditLog,
-    GuildMemberList(GuildMemberList) => GuildMemberList,
-    GuildRoleAssign(RoleAssign) => GuildRoleAssign,
-    GuildRoleUnassign(RoleAssign) => GuildRoleUnassign,
-    GuildRoleList(GuildRoleList) => GuildRoleList,
     PresenceSync(PresenceSync) => PresenceSync,
     PresenceEvent(PresenceEvent) => PresenceEvent,
     FriendRequest(FriendRequest) => FriendRequest,
@@ -178,13 +142,53 @@ messages! {
     BlockList(BlockList) => BlockList,
     FriendEvent(FriendEvent) => FriendEvent,
     ReadReceiptBroadcast(ReadReceiptBroadcast) => ReadReceiptBroadcast,
-    TypingStart(TypingBroadcast) => TypingStart,
-    ProfileUpdated(ProfileUpdated) => ProfileUpdated,
-    NodeSettingsResult(NodeSettingsResult) => NodeSettingsResult,
-    ForumResult(ForumResult) => ForumResult,
-    AttachmentResult(AttachmentResult) => AttachmentResult,
+    TypingStart(TypingBroadcast) => TypingStart;
+    responses:
+    RegisterDeviceResult(RegisterDeviceResult) => RegisterDeviceResult,
+    ListDevicesResult(ListDevicesResult) => ListDevicesResult,
+    PublishPrekeysResult(PublishPrekeysResult) => PublishPrekeysResult,
+    ClaimPrekeyResult(ClaimPrekeyResult) => ClaimPrekeyResult,
+    CountPrekeysResult(CountPrekeysResult) => CountPrekeysResult,
+    SendToDeviceResult(SendToDeviceResult) => SendToDeviceResult,
+    PullToDeviceResult(PullToDeviceResult) => PullToDeviceResult,
+    AckToDeviceResult(AckToDeviceResult) => AckToDeviceResult,
+    PutBlobResult(PutBlobResult) => PutBlobResult,
+    GetBlobResult(GetBlobResult) => GetBlobResult,
+    DeleteBlobResult(DeleteBlobResult) => DeleteBlobResult,
+    BindInviteResult(BindInviteResult) => BindInviteResult,
+    MediaSession(MediaSession) => MediaSession,
+    CreateGuildResult(CreateGuildResult) => CreateGuildResult,
+    DeleteGuildResult(DeleteGuildResult) => DeleteGuildResult,
+    ListGuildsResult(ListGuildsResult) => ListGuildsResult,
+    JoinGuildResult(JoinGuildResult) => JoinGuildResult,
+    LeaveGuildResult(LeaveGuildResult) => LeaveGuildResult,
+    KickGuildMemberResult(KickGuildMemberResult) => KickGuildMemberResult,
+    CreateRoleResult(CreateRoleResult) => CreateRoleResult,
+    DeleteRoleResult(DeleteRoleResult) => DeleteRoleResult,
+    AssignRoleResult(AssignRoleResult) => AssignRoleResult,
+    UnassignRoleResult(UnassignRoleResult) => UnassignRoleResult,
+    ListGuildRolesResult(ListGuildRolesResult) => ListGuildRolesResult,
+    CreateInviteResult(CreateInviteResult) => CreateInviteResult,
+    AcceptInviteResult(AcceptInviteResult) => AcceptInviteResult,
+    DeleteInviteResult(DeleteInviteResult) => DeleteInviteResult,
+    GetGuildAuditLogResult(GetGuildAuditLogResult) => GetGuildAuditLogResult,
+    ListGuildMembersResult(ListGuildMembersResult) => ListGuildMembersResult,
+    CreateWebhookResult(CreateWebhookResult) => CreateWebhookResult,
+    ListWebhooksResult(ListWebhooksResult) => ListWebhooksResult,
+    RotateWebhookResult(RotateWebhookResult) => RotateWebhookResult,
+    RevokeWebhookResult(RevokeWebhookResult) => RevokeWebhookResult,
+    ControlMediaResult(ControlMediaResult) => ControlMediaResult,
+    UpdateProfileResult(UpdateProfileResult) => UpdateProfileResult,
+    UpdateNodeSettingsResult(UpdateNodeSettingsResult) => UpdateNodeSettingsResult,
+    ManageForumResult(ManageForumResult) => ManageForumResult,
+    UploadAttachmentResult(UploadAttachmentResult) => UploadAttachmentResult,
+    FetchAttachmentResult(FetchAttachmentResult) => FetchAttachmentResult;
+    pushes:
+    UserRoleUpdatedEvent(UserRoleUpdatedEvent) => UserRoleUpdatedEvent,
+    VoiceSessionEvent(VoiceSessionEvent) => VoiceSessionEvent,
     MediaEvent(MediaEvent) => MediaEvent,
-    WebhookResult(WebhookResult) => WebhookResult,
-    WebhookListResult(WebhookListResult) => WebhookListResult,
-    WebhookErrorResult(WebhookErrorResult) => WebhookErrorResult,
+    ProfileUpdatedEvent(ProfileUpdatedEvent) => ProfileUpdatedEvent,
+    NodeSettingsUpdatedEvent(NodeSettingsUpdatedEvent) => NodeSettingsUpdatedEvent,
+    ForumChangedEvent(ForumChangedEvent) => ForumChangedEvent,
+    Disconnect(Disconnect) => Disconnect
 }

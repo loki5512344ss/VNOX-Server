@@ -13,5 +13,8 @@ pub mod read_receipt;
 #[path = "receipts/typing.rs"]
 pub mod typing;
 
+#[path = "forum_support.rs"]
+pub(crate) mod forum_support;
+
 pub use read_receipt::handle_read_receipt;
 pub use typing::handle_typing_start;

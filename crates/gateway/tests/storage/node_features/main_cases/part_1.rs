@@ -2,8 +2,8 @@ use std::sync::Arc;
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
-fn author() -> MemberInfo {
-    MemberInfo {
+fn author() -> ForumAuthor {
+    ForumAuthor {
         user_id: "device-a".into(),
         account_id: "account-a".into(),
         nickname: "Alice".into(),

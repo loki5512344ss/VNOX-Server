@@ -2,16 +2,18 @@ use super::*;
 use vnox_gateway::{
     handler,
     net::outbound::{MessageSink, SessionSink},
-    proto::{NodeSettingsRequest, PacketId},
+    proto::v5,
 };
 
-fn legacy_body(request_id: u64, id: PacketId, payload: &[u8]) -> ClientFrame {
+fn node_settings_request(request_id: u64) -> ClientFrame {
     ClientFrame {
         request_id,
-        body: Some(client_frame::Body::Legacy(v5::LegacyPacket {
-            packet_id: id as u32,
-            payload: payload.to_vec(),
-        })),
+        body: Some(client_frame::Body::UpdateNodeSettings(
+            v5::UpdateNodeSettings {
+                update: false,
+                ..Default::default()
+            },
+        )),
     }
 }
 
@@ -110,16 +112,7 @@ async fn feature_without_capability_gets_capability_required() {
     let state = state().await;
     let sess = session::create(&state.sessions, "u".into(), "n".into()).await;
     let (task, mut peer) = start_session(&state, &sess.session_id).await;
-    let request = NodeSettingsRequest {
-        request_id: "r".into(),
-        update: false,
-        ..Default::default()
-    };
-    send(
-        &mut peer,
-        &legacy_body(9, PacketId::NodeSettingsRequest, &request.encode_to_vec()),
-    )
-    .await;
+    send(&mut peer, &node_settings_request(9)).await;
     let frame = io::read_server_frame(&mut peer).await.unwrap();
     assert_eq!(frame.request_id, 9);
     let Some(server_frame::Body::Error(error)) = frame.body else {

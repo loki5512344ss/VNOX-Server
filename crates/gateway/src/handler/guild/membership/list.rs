@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::{
     domain::session,
     net::state::State,
-    proto::{GuildInfo, GuildListPayload, UserRoleUpdatePayload},
+    proto::v5::{GuildInfo, ListGuildsResult, UserRoleUpdatedEvent},
 };
 
 pub async fn handle_guild_list(
@@ -35,8 +35,8 @@ pub async fn handle_guild_list(
             .map(|r| r.color.clone())
             .unwrap_or_else(|| "#ffffff".into());
         outbound
-            .send(crate::net::outbound::ServerMessage::UserRoleUpdate(
-                UserRoleUpdatePayload {
+            .send(crate::net::outbound::ServerMessage::UserRoleUpdatedEvent(
+                UserRoleUpdatedEvent {
                     user_id: sess.user_id.clone(),
                     guild_id: g.id.clone(),
                     color,
@@ -46,8 +46,8 @@ pub async fn handle_guild_list(
     }
 
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildList(
-            GuildListPayload { guilds },
+        .send(crate::net::outbound::ServerMessage::ListGuildsResult(
+            ListGuildsResult { guilds },
         ))
         .await?;
     Ok(())

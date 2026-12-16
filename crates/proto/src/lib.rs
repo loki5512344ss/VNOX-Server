@@ -7,24 +7,20 @@ pub mod lnex {
 }
 
 pub use lnex::*;
+pub use v5::{Ping, Pong, Session};
 
 // Re-export everything so `crate::proto::X` works as before
 pub use framing::{encode_packet, to_payload};
 pub use packet::{ErrorCode, PacketHeader, PacketId, flags};
 
 // ─── Backward-compat type aliases ────────────────────────────────
-// Handshake
-pub type HelloPayload = Hello;
-pub type AuthPayload = Auth;
-pub type SessionPayload = Session;
+// Handshake and keepalive use the v5 core messages.
+pub type SessionPayload = v5::Session;
+pub type PingPayload = v5::Ping;
+pub type PongPayload = v5::Pong;
 
-// Keepalive
-pub type PingPayload = Ping;
-pub type PongPayload = Pong;
-
-// Error / Disconnect
+// Error
 pub type ErrorPayload = Error;
-pub type DisconnectPayload = Disconnect;
 
 // Channels
 pub type JoinChannelPayload = JoinChannel;
@@ -45,29 +41,6 @@ pub type MessageDeletePayload = MessageDelete;
 
 // Voice
 pub type VoiceStatePayload = VoiceState;
-
-// Guilds
-pub type GuildCreatePayload = GuildCreate;
-pub type GuildDeletePayload = GuildDelete;
-pub type GuildListPayload = GuildList;
-pub type GuildMemberJoinPayload = GuildMemberJoin;
-pub type GuildMemberLeavePayload = GuildMemberLeave;
-pub type GuildMemberKickPayload = GuildMemberKick;
-pub type RoleCreatePayload = RoleCreate;
-pub type RoleDeletePayload = RoleDelete;
-pub type InviteCreatePayload = InviteCreate;
-pub type InviteAcceptPayload = InviteAccept;
-pub type InviteDeletePayload = InviteDelete;
-pub type GuildAuditLogFetchPayload = GuildAuditLogFetch;
-pub type AuditLogEntryPayload = AuditLogEntry;
-pub type GuildAuditLogPayload = GuildAuditLog;
-pub type GuildMemberListFetchPayload = GuildMemberListFetch;
-pub type GuildMemberInfoPayload = GuildMemberInfo;
-pub type GuildMemberListPayload = GuildMemberList;
-pub type RoleAssignPayload = RoleAssign;
-pub type GuildRoleListFetchPayload = GuildRoleListFetch;
-pub type GuildRoleInfoPayload = GuildRoleInfo;
-pub type GuildRoleListPayload = GuildRoleList;
 
 // DMs
 pub type DmStartPayload = DmStart;
@@ -104,6 +77,5 @@ pub type E2eeDmHistoryPayload = E2eeDmHistory;
 
 // Response types
 pub type ReadReceiptBroadcastPayload = ReadReceiptBroadcast;
-pub type UserRoleUpdatePayload = UserRoleUpdate;
 pub type TypingBroadcastPayload = TypingBroadcast;
 pub type SimpleResponsePayload = SimpleResponse;

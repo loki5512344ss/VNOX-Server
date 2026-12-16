@@ -1,6 +1,6 @@
 //! Durable node presentation, category layout and transactional forum posts.
 use super::{Pool, Storage, now_ms};
-use crate::proto::{ChatMessagePayload, ForumPost, ForumTopic, MemberInfo};
+use crate::proto::v5::{ForumAuthor, ForumMessage, ForumPost, ForumTopic};
 use anyhow::{Context, Result, ensure};
 
 macro_rules! db {
@@ -42,7 +42,7 @@ impl TopicRow {
             topic_id: self.topic_id,
             channel_id: self.channel_id,
             title: self.title,
-            author: Some(MemberInfo {
+            author: Some(ForumAuthor {
                 user_id: self.author_user_id,
                 account_id: self.author_account_id,
                 nickname: self.author_nickname,
@@ -70,7 +70,7 @@ struct PostRow {
     author_avatar_url: String,
 }
 impl PostRow {
-    fn same_request(&self, channel: &str, topic: &str, body: &str, author: &MemberInfo) -> bool {
+    fn same_request(&self, channel: &str, topic: &str, body: &str, author: &ForumAuthor) -> bool {
         self.channel_id == channel
             && self.topic_id == topic
             && self.content == body
@@ -81,14 +81,14 @@ impl PostRow {
         ForumPost {
             topic_id: self.topic_id,
             ordinal: u64::try_from(self.post_index).unwrap_or_default(),
-            author: Some(MemberInfo {
+            author: Some(ForumAuthor {
                 user_id: self.sender_id.clone(),
                 account_id: self.author_account_id,
                 nickname: self.author_nickname,
                 avatar_url: self.author_avatar_url,
                 in_voice: false,
             }),
-            message: Some(ChatMessagePayload {
+            message: Some(ForumMessage {
                 message_id: self.id,
                 channel_id: self.channel_id,
                 sender_id: self.sender_id,
@@ -107,7 +107,7 @@ fn validate_post(
     message: &str,
     channel: &str,
     body: &str,
-    author: &MemberInfo,
+    author: &ForumAuthor,
 ) -> Result<()> {
     for id in [topic, message] {
         ensure!(

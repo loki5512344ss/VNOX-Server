@@ -1,5 +1,5 @@
 use super::{
-    Context, ForumPost, ForumTopic, MemberInfo, Pool, PostRow, Result, Storage, TopicRow, ensure,
+    Context, ForumAuthor, ForumPost, ForumTopic, Pool, PostRow, Result, Storage, TopicRow, ensure,
     now_ms, validate_post,
 };
 
@@ -86,7 +86,7 @@ impl Storage {
         channel: &str,
         title: &str,
         content: &str,
-        author: &MemberInfo,
+        author: &ForumAuthor,
     ) -> Result<(ForumTopic, ForumPost)> {
         validate_post(topic_id, message_id, channel, content, author)?;
         ensure!(
@@ -145,7 +145,7 @@ impl Storage {
         channel: &str,
         topic_id: &str,
         content: &str,
-        author: &MemberInfo,
+        author: &ForumAuthor,
     ) -> Result<(ForumTopic, ForumPost)> {
         validate_post(topic_id, message_id, channel, content, author)?;
         db!(self, pool, {

@@ -1,0 +1,85 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_CREATE_INVITE = 1;
+  PERMISSION_KICK_MEMBERS = 2;
+  PERMISSION_BAN_MEMBERS = 3;
+  PERMISSION_MANAGE_CHANNELS = 4;
+  PERMISSION_MANAGE_ROLES = 5;
+  PERMISSION_MANAGE_GUILD = 6;
+  PERMISSION_MESSAGE_SEND = 7;
+  PERMISSION_MESSAGE_MANAGE = 8;
+  PERMISSION_VOICE_SPEAK = 9;
+  PERMISSION_VOICE_MUTE = 10;
+  PERMISSION_VOICE_DEAFEN = 11;
+  PERMISSION_MANAGE_WEBHOOKS = 12;
+  PERMISSION_ADMINISTRATOR = 13;
+}
+
+message RoleInfo {
+  string id = 1;
+  string guild_id = 2;
+  string name = 3;
+  string color = 4;
+  repeated Permission permissions = 5;
+  int32 position = 6;
+}
+
+message CreateRole {
+  string guild_id = 1;
+  string name = 2;
+  optional string color = 3;
+  repeated Permission permissions = 4;
+}
+message CreateRoleResult {
+  string id = 1;
+  string guild_id = 2;
+  string name = 3;
+  optional string color = 4;
+  repeated Permission permissions = 5;
+}
+
+message DeleteRole {
+  string guild_id = 1;
+  string role_id = 2;
+}
+message DeleteRoleResult {
+  string guild_id = 1;
+  string role_id = 2;
+}
+
+message AssignRole {
+  string guild_id = 1;
+  string user_id = 2;
+  string role_id = 3;
+}
+message AssignRoleResult {
+  string guild_id = 1;
+  string user_id = 2;
+  string role_id = 3;
+}
+
+message UnassignRole {
+  string guild_id = 1;
+  string user_id = 2;
+  string role_id = 3;
+}
+message UnassignRoleResult {
+  string guild_id = 1;
+  string user_id = 2;
+  string role_id = 3;
+}
+
+message ListGuildRoles { string guild_id = 1; }
+message ListGuildRolesResult {
+  string guild_id = 1;
+  repeated RoleInfo roles = 2;
+}
+
+message UserRoleUpdatedEvent {
+  string user_id = 1;
+  string guild_id = 2;
+  string color = 3;
+}

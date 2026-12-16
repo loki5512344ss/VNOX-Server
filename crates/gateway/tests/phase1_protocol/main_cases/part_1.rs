@@ -7,7 +7,24 @@ fn old_device_group_packet_ids_are_gone() {
         assert_eq!(PacketId::from_u16(raw), None, "legacy id 0x{raw:04x}");
     }
     assert_eq!(PacketId::from_u16(3), Some(PacketId::Session));
-    assert_eq!(PacketId::from_u16(0x232), Some(PacketId::ClientFeatures));
+    for raw in [
+        0x0012, 0x0042, 0x0043, 0x00FF, 0x0180, 0x0181, 0x0200, 0x0201, 0x0202, 0x0203,
+        0x0204, 0x0205, 0x0206, 0x0220, 0x0221, 0x0222, 0x0230, 0x0231, 0x0232, 0x0240,
+        0x0241, 0x0242,
+    ] {
+        assert_eq!(
+            PacketId::from_u16(raw),
+            None,
+            "migrated content id 0x{raw:04x}"
+        );
+    }
+    for raw in 0x0100u16..=0x0113 {
+        assert_eq!(
+            PacketId::from_u16(raw),
+            None,
+            "migrated guild id 0x{raw:04x}"
+        );
+    }
     for raw in 0..=u16::MAX {
         if let Some(id) = PacketId::from_u16(raw) {
             assert_eq!(id as u16, raw);
@@ -17,23 +34,18 @@ fn old_device_group_packet_ids_are_gone() {
 
 #[test]
 fn capability_fields_are_additive() {
-    assert!(!Session::decode(&[][..]).unwrap().lnex_phase1);
-    assert!(!ClientFeatures::decode(&[][..]).unwrap().lnex_phase1);
+    assert!(Session::decode(&[][..]).unwrap().capabilities.is_empty());
     assert_eq!(
         Session {
-            lnex_phase1: true,
+            capabilities: vec![v5::Capability::NodeSettings as i32],
             ..Default::default()
         }
         .encode_to_vec(),
-        vec![72, 1]
+        vec![42, 1, 2]
     );
     assert_eq!(
-        ClientFeatures {
-            lnex_phase1: true,
-            ..Default::default()
-        }
-        .encode_to_vec(),
-        vec![32, 1]
+        v5::codes::known_capabilities(&[v5::Capability::Forums as i32, 99]),
+        vec![v5::Capability::Forums]
     );
 }
 

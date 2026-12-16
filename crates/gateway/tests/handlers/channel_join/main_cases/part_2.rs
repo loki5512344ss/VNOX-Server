@@ -80,7 +80,7 @@ async fn channel_mutations_require_guild_authority_and_deletion_revokes_voice_cr
 #[tokio::test]
 async fn guild_role_handlers_reject_cross_guild_targets_and_privilege_escalation() {
     use crate::domain::permissions::Permissions;
-    use crate::proto::{RoleAssignPayload, RoleDeletePayload};
+    use crate::proto::v5::{AssignRole, DeleteRole};
     let (state, sid) = fixture().await;
     let guild = state
         .storage
@@ -104,17 +104,17 @@ async fn guild_role_handlers_reject_cross_guild_targets_and_privilege_escalation
         .await
         .unwrap();
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleAssignPayload {
+    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, AssignRole {
             guild_id: guild.clone(),
             user_id: "visitor".into(),
             role_id: foreign.clone(),
-        }), &state)
+        }, &state)
     .await
     .unwrap();
-    crate::handler::guild::handle_role_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleDeletePayload {
+    crate::handler::guild::handle_role_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, DeleteRole {
             guild_id: guild.clone(),
             role_id: foreign.clone(),
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     assert!(
@@ -163,11 +163,11 @@ async fn guild_role_handlers_reject_cross_guild_targets_and_privilege_escalation
         )
         .await
         .unwrap();
-    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, &to_payload(&RoleAssignPayload {
+    crate::handler::guild::handle_role_assign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &sid, AssignRole {
             guild_id: otherguild.clone(),
             user_id: "visitor".into(),
             role_id: powerful,
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     let actual = Permissions::from_role_perms(

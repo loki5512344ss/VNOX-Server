@@ -3,7 +3,6 @@ use super::{
     PresenceInfo, Result, State, TcpListener, channels, debug, error, handler, info, net, session,
     tls, warn,
 };
-use crate::proto;
 
 /// Grace period for the first byte of a connection. A TLS client speaks immediately;
 /// an LNEx v2 client waits for the server HELLO and gets the explicit upgrade error.
@@ -90,16 +89,15 @@ pub(super) async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let result =
         handler::run_session(&mut stream, addr, &mut seq, &sid, &state, &mut bcast_rx).await;
     if result.is_err() {
-        let p = proto::DisconnectPayload {
-            reason: "session closed".into(),
+        let frame = crate::proto::v5::ServerFrame {
+            request_id: 0,
+            body: Some(crate::proto::v5::server_frame::Body::Disconnect(
+                crate::proto::v5::Disconnect {
+                    reason: "session closed".into(),
+                },
+            )),
         };
-        let _ = net::io::send_frame(
-            &mut stream,
-            proto::PacketId::Disconnect,
-            &mut seq,
-            &proto::to_payload(&p),
-        )
-        .await;
+        let _ = net::io::send_server_frame(&mut stream, &frame).await;
     }
 
     let _cleanup_guard = state.access.write().await;

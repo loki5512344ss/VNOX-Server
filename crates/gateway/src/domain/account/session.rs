@@ -14,8 +14,6 @@ pub struct Session {
     pub profile_issued_at: i64,
     /// Capabilities enabled for this connection by the v5 handshake.
     pub capabilities: Vec<crate::proto::v5::Capability>,
-    /// Legacy post-SESSION feature report; kept for wire compatibility until removed.
-    pub client_features: crate::proto::ClientFeatures,
     /// Viewed text channel; independent of the active voice room.
     pub channel_id: Option<String>,
     pub voice_channel_id: Option<String>,
@@ -37,7 +35,6 @@ pub async fn create(store: &SessionStore, user_id: String, nickname: String) -> 
         avatar_url: String::new(),
         profile_issued_at: 0,
         capabilities: Vec::new(),
-        client_features: Default::default(),
         channel_id: None,
         voice_channel_id: None,
     };

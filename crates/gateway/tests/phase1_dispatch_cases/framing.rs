@@ -135,9 +135,17 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
         panic!("expected v5 Pong frame");
     };
     assert_eq!(pong.timestamp, 99);
-    io::send_legacy_client(&mut peer, 7, PacketId::Disconnect, &[])
-        .await
-        .unwrap();
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 7,
+            body: Some(client_frame::Body::Disconnect(v5::Disconnect {
+                reason: "bye".into(),
+            })),
+        },
+    )
+    .await
+    .unwrap();
     let (result, last) = task.await.unwrap();
     result.unwrap();
     assert!(last >= 7);

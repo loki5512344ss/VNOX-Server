@@ -6,7 +6,11 @@ use tracing::warn;
 use super::{MessageSink, ServerMessage, SessionSink};
 use crate::{
     domain::session,
-    handler::{Ctx, deliver::deliver_frame, dispatch},
+    handler::{
+        Ctx,
+        deliver::deliver_frame,
+        dispatch::{dispatch as legacy_dispatch, dispatch_v5, handles_content_v5},
+    },
     net::{
         io,
         state::{BroadcastMsg, State},
@@ -39,15 +43,6 @@ async fn direct_error<S: AsyncRead + AsyncWrite + Unpin + Send>(
     io::send_error(stream, request_id, v5_error(code, message)).await
 }
 
-fn required_capability(pid: PacketId) -> Option<Capability> {
-    match pid {
-        PacketId::NodeSettingsRequest => Some(Capability::NodeSettings),
-        PacketId::ForumRequest => Some(Capability::Forums),
-        PacketId::ProfileUpdate => Some(Capability::LiveProfiles),
-        _ => None,
-    }
-}
-
 fn required_body_capability(body: &Option<Body>) -> Option<Capability> {
     match body {
         Some(
@@ -64,6 +59,9 @@ fn required_body_capability(body: &Option<Body>) -> Option<Capability> {
             | Body::DeleteBlob(_),
         ) => Some(Capability::DeviceDelivery),
         Some(Body::GetMediaSession(_)) => Some(Capability::LivekitVoice),
+        Some(Body::UpdateNodeSettings(_)) => Some(Capability::NodeSettings),
+        Some(Body::ManageForum(_)) => Some(Capability::Forums),
+        Some(Body::UpdateProfile(_)) => Some(Capability::LiveProfiles),
         _ => None,
     }
 }
@@ -132,24 +130,9 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                             ).await?;
                             continue;
                         };
-                        if let Some(cap) = required_capability(pid) {
-                            let allowed = session::get(&state.sessions, session_id)
-                                .await
-                                .is_some_and(|s| s.capabilities.contains(&cap));
-                            if !allowed {
-                                direct_error(
-                                    stream,
-                                    seq,
-                                    request_id,
-                                    v5::ErrorCode::CapabilityRequired,
-                                    "capability was not negotiated",
-                                ).await?;
-                                continue;
-                            }
-                        }
                         let mut outbound = SessionSink::new(stream, seq);
                         outbound.set_request_id(request_id);
-                        dispatch(
+                        legacy_dispatch(
                             &mut Ctx { outbound: &mut outbound, state },
                             session_id,
                             pid,
@@ -157,7 +140,6 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                             addr,
                         )
                         .await?;
-                        if pid == PacketId::Disconnect { return Ok(()); }
                     }
                     Some(body) if crate::handler::devices::handles(&body) => {
                         let mut outbound = SessionSink::new(stream, seq);
@@ -188,6 +170,13 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                             request,
                         )
                         .await?;
+                    }
+                    Some(Body::Disconnect(_)) => return Ok(()),
+                    Some(body) if handles_content_v5(&body) => {
+                        let mut outbound = SessionSink::new(stream, seq);
+                        outbound.set_request_id(request_id);
+                        let mut ctx = Ctx { outbound: &mut outbound, state };
+                        dispatch_v5(&mut ctx, session_id, body).await?;
                     }
                     Some(Body::ClientAuth(_)) => {
                         direct_error(

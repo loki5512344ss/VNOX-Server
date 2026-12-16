@@ -226,13 +226,6 @@ pub async fn run(
         v5::codes::negotiate(&v5::codes::capability_numbers(&offered), &auth.capabilities);
     let mut sess = session::create(&state.sessions, hex::encode(pubkey), nickname.to_owned()).await;
     sess.capabilities = negotiated.clone();
-    sess.client_features = crate::proto::ClientFeatures {
-        node_settings: negotiated.contains(&Capability::NodeSettings),
-        channel_structure: negotiated.contains(&Capability::ChannelStructure),
-        forums: negotiated.contains(&Capability::Forums),
-        lnex_phase1: negotiated.contains(&Capability::DeviceDelivery),
-        livekit_voice_v1: negotiated.contains(&Capability::LivekitVoice),
-    };
 
     sess.profile_issued_at = account.issued_at;
     sess.account_id = account.account_id;

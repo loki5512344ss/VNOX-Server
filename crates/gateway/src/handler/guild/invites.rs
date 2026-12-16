@@ -1,10 +1,12 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
-    proto::{InviteAcceptPayload, InviteCreatePayload, InviteDeletePayload, InviteInfo},
+    proto::v5::{
+        AcceptInvite, AcceptInviteResult, CreateInvite, CreateInviteResult, DeleteInvite,
+        DeleteInviteResult, InviteInfo,
+    },
 };
 
 use super::{now_ms, send_err};
@@ -12,10 +14,9 @@ use super::{now_ms, send_err};
 pub async fn handle_invite_create(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: CreateInvite,
     state: &State,
 ) -> Result<()> {
-    let req = InviteCreatePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -71,8 +72,8 @@ pub async fn handle_invite_create(
         created_at: inv.created_at,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::InviteCreate(
-            (info).clone(),
+        .send(crate::net::outbound::ServerMessage::CreateInviteResult(
+            CreateInviteResult { invite: Some(info) },
         ))
         .await?;
     Ok(())
@@ -81,10 +82,9 @@ pub async fn handle_invite_create(
 pub async fn handle_invite_accept(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: AcceptInvite,
     state: &State,
 ) -> Result<()> {
-    let req = InviteAcceptPayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -145,11 +145,11 @@ pub async fn handle_invite_accept(
         .await?;
 
     outbound
-        .send(crate::net::outbound::ServerMessage::InviteAccept(
-            InviteAcceptPayload {
-                code: "".into(),
-                guild_id: inv.guild_id.clone(),
-                guild_name: inv.guild_name.clone(),
+        .send(crate::net::outbound::ServerMessage::AcceptInviteResult(
+            AcceptInviteResult {
+                code: String::new(),
+                guild_id: inv.guild_id,
+                guild_name: inv.guild_name,
             },
         ))
         .await?;
@@ -159,10 +159,9 @@ pub async fn handle_invite_accept(
 pub async fn handle_invite_delete(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: DeleteInvite,
     state: &State,
 ) -> Result<()> {
-    let req = InviteDeletePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -197,10 +196,10 @@ pub async fn handle_invite_delete(
         )
         .await?;
     outbound
-        .send(crate::net::outbound::ServerMessage::InviteDelete(
-            InviteDeletePayload {
-                guild_id: req.guild_id.clone(),
-                invite_id: req.invite_id.clone(),
+        .send(crate::net::outbound::ServerMessage::DeleteInviteResult(
+            DeleteInviteResult {
+                guild_id: req.guild_id,
+                invite_id: req.invite_id,
             },
         ))
         .await?;

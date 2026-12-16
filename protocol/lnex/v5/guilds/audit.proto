@@ -1,0 +1,49 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum AuditAction {
+  AUDIT_ACTION_UNSPECIFIED = 0;
+  GUILD_DELETE = 1;
+  INVITE_CREATE = 2;
+  MEMBER_JOIN_INVITE = 3;
+  INVITE_DELETE = 4;
+  ROLE_ASSIGN = 5;
+  ROLE_UNASSIGN = 6;
+  MEMBER_KICK = 7;
+  ROLE_CREATE = 8;
+  ROLE_DELETE = 9;
+  CENTRAL_INVITE_CREATE = 10;
+  CENTRAL_ACCOUNT_REVOKE = 11;
+  CENTRAL_ACCOUNT_ADMIN_GRANT = 12;
+  CENTRAL_ACCOUNT_ADMIN_REVOKE = 13;
+}
+
+enum AuditTargetType {
+  AUDIT_TARGET_TYPE_UNSPECIFIED = 0;
+  MEMBER = 1;
+  INVITE = 2;
+  ROLE = 3;
+  USER = 4;
+  CENTRAL_ACCOUNT = 5;
+  CENTRAL_INVITE = 6;
+}
+
+message AuditLogEntry {
+  string id = 1;
+  string guild_id = 2;
+  string actor_id = 3;
+  AuditAction action = 4;
+  optional string target_id = 5;
+  AuditTargetType target_type = 6;
+  optional string reason = 7;
+  int64 created_at = 8;
+}
+
+message GetGuildAuditLog {
+  string guild_id = 1;
+  int64 limit = 2;
+}
+message GetGuildAuditLogResult {
+  string guild_id = 1;
+  repeated AuditLogEntry entries = 2;
+}

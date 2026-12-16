@@ -1,11 +1,10 @@
 use anyhow::Result;
-use prost::Message;
 use tracing::debug;
 
 use crate::{
     domain::session,
     net::state::State,
-    proto::{GuildCreatePayload, GuildInfo},
+    proto::v5::{CreateGuild, CreateGuildResult, DeleteGuild, DeleteGuildResult, GuildInfo},
 };
 
 use super::send_err;
@@ -13,10 +12,9 @@ use super::send_err;
 pub async fn handle_guild_create(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: CreateGuild,
     state: &State,
 ) -> Result<()> {
-    let req = GuildCreatePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -47,8 +45,8 @@ pub async fn handle_guild_create(
     };
 
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildCreate(
-            (info).clone(),
+        .send(crate::net::outbound::ServerMessage::CreateGuildResult(
+            CreateGuildResult { guild: Some(info) },
         ))
         .await?;
 
@@ -62,11 +60,10 @@ pub async fn handle_guild_create(
 pub async fn handle_guild_delete(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: DeleteGuild,
     state: &State,
 ) -> Result<()> {
     let guard = state.access.write().await;
-    let req = crate::proto::GuildDeletePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -114,9 +111,9 @@ pub async fn handle_guild_delete(
 
     drop(guard);
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildDelete(
-            crate::proto::GuildDeletePayload {
-                guild_id: req.guild_id.clone(),
+        .send(crate::net::outbound::ServerMessage::DeleteGuildResult(
+            DeleteGuildResult {
+                guild_id: req.guild_id,
             },
         ))
         .await?;

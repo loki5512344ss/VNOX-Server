@@ -1,20 +1,18 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::permissions::Permissions,
     net::state::State,
-    proto::{AuditLogEntryPayload, GuildAuditLogFetchPayload, GuildAuditLogPayload},
+    proto::v5::{AuditLogEntry, GetGuildAuditLog, GetGuildAuditLogResult},
 };
 
 /// Fetch audit log entries for a guild (admin-only: requires VIEW_AUDIT_LOG or owner).
 pub async fn handle_audit_log_fetch(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: GetGuildAuditLog,
     state: &State,
 ) -> Result<()> {
-    let req = GuildAuditLogFetchPayload::decode(payload)?;
     let sess = match crate::domain::session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -49,26 +47,27 @@ pub async fn handle_audit_log_fetch(
 
     let limit = req.limit.clamp(1, 200);
     let rows = state.storage.get_audit_log(&req.guild_id, limit).await?;
-    let entries: Vec<AuditLogEntryPayload> = rows
+    let entries: Vec<AuditLogEntry> = rows
         .into_iter()
-        .map(|r| AuditLogEntryPayload {
+        .map(|r| AuditLogEntry {
             id: r.id,
             guild_id: r.guild_id,
             actor_id: r.actor_id,
-            action: r.action,
+            action: super::wire::audit_action(&r.action),
             target_id: r.target_id,
-            target_type: r.target_type,
+            target_type: super::wire::audit_target_type(r.target_type.as_deref())
+                .unwrap_or_default(),
             reason: r.reason,
             created_at: r.created_at,
         })
         .collect();
-    let resp = GuildAuditLogPayload {
+    let resp = GetGuildAuditLogResult {
         guild_id: req.guild_id,
         entries,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildAuditLog(
-            (resp).clone(),
+        .send(crate::net::outbound::ServerMessage::GetGuildAuditLogResult(
+            resp,
         ))
         .await?;
     Ok(())

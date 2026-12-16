@@ -2,7 +2,7 @@
 use crate::{
     domain::{account, session},
     net::state::{BroadcastMsg, State},
-    proto::{self, ProfileUpdate, ProfileUpdated},
+    proto::v5::{ProfileUpdatedEvent, UpdateProfile, UpdateProfileResult},
 };
 use anyhow::{Context, Result, ensure};
 use prost::Message;
@@ -11,38 +11,42 @@ use std::collections::HashMap;
 pub async fn handle(
     outbound: &mut impl crate::net::outbound::MessageSink,
     sid: &str,
-    payload: &[u8],
+    request: UpdateProfile,
     state: &State,
 ) -> Result<()> {
     if !state.profile_rate_limiter.try_consume(sid) {
         return outbound
             .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::RateLimited as u32,
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::RateLimited as u32,
                     message: "profile updates are too frequent".into(),
                 },
             ))
             .await;
     }
     let result: Result<()> = async {
-        ensure!(payload.len() <= 8300, "profile proof is too large");
-        let update = ProfileUpdate::decode(payload)?;
-        apply(state, sid, &update.account_proof).await
+        ensure!(request.encoded_len() <= 8300, "profile proof is too large");
+        apply(state, sid, &request.account_proof).await
     }
     .await;
     if let Err(error) = result {
         tracing::debug!(%error, "rejected signed profile update");
         outbound
             .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::AuthFailed as u32,
+                crate::proto::ErrorPayload {
+                    code: crate::proto::ErrorCode::AuthFailed as u32,
                     message: "Central profile proof is invalid or belongs to another account"
                         .into(),
                 },
             ))
             .await?;
+        return Ok(());
     }
-    Ok(())
+    outbound
+        .send(crate::net::outbound::ServerMessage::UpdateProfileResult(
+            UpdateProfileResult {},
+        ))
+        .await
 }
 
 pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
@@ -99,7 +103,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
         }
         channels.sort();
         channels.dedup();
-        let event = ProfileUpdated {
+        let event = ProfileUpdatedEvent {
             user_id: device,
             account_id: current.account_id.clone(),
             nickname: nickname.clone(),
@@ -111,7 +115,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
                 channel_id: Some(channel),
                 exclude_session: None,
                 target_session_id: None,
-                data: crate::net::outbound::ServerMessage::ProfileUpdated((event).clone()),
+                data: crate::net::outbound::ServerMessage::ProfileUpdatedEvent(event.clone()),
             });
         }
     }
@@ -119,7 +123,7 @@ pub async fn apply(state: &State, sid: &str, proof: &[u8]) -> Result<()> {
 }
 
 /// Recheck current visibility when a queued update is delivered after access changes.
-pub async fn may_deliver(state: &State, recipient: &str, event: &ProfileUpdated) -> bool {
+pub async fn may_deliver(state: &State, recipient: &str, event: &ProfileUpdatedEvent) -> bool {
     let _access = state.access.read().await;
     let sessions = state.sessions.read().await;
     let Some(recipient) = sessions.get(recipient) else {

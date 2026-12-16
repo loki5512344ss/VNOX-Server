@@ -11,25 +11,16 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
     let sid = admit(&s, &actor).await;
     let mut w = Wire::new();
     assert!(
-        !session::get(&s.sessions, &sid)
+        session::get(&s.sessions, &sid)
             .await
             .unwrap()
-            .client_features
-            .lnex_phase1
+            .capabilities
+            .is_empty()
     );
     d_err(w.device(&s, &sid, &registration(), true).await, 2);
     q_err(w.queue(&s, &sid, &pull(), true).await, 2);
     b_err(w.blob(&s, &sid, &get("private"), true).await, 2);
     w.ping(&s, &sid).await;
-    // Old feature report has tags 1..3 and no tag 4, not a Phase 1 opt-in.
-    w.dispatch_only(&s, &sid, PacketId::ClientFeatures, &[8, 1, 16, 1, 24, 1])
-        .await;
-    let features = session::get(&s.sessions, &sid)
-        .await
-        .unwrap()
-        .client_features;
-    assert!(features.node_settings && features.channel_structure && features.forums);
-    assert!(!features.lnex_phase1);
     w.dispatch_only(
         &s,
         &sid,
@@ -40,10 +31,14 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
         .encode_to_vec(),
     )
     .await;
-    let (id, bytes) = w.receive().await;
-    assert_eq!(id, PacketId::ChannelState);
+    let frame = w.receive_server_frame().await;
+    assert_eq!(frame.request_id, 1);
+    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected ChannelState");
+    };
+    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
     assert_eq!(
-        ChannelStatePayload::decode(bytes.as_slice())
+        ChannelStatePayload::decode(legacy.payload.as_slice())
             .unwrap()
             .channel_id,
         "general"
@@ -80,15 +75,22 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
         .encode_to_vec(),
     )
     .await;
-    let (id, bytes) = w.receive().await;
-    assert_eq!(id, PacketId::ChannelState);
+    let frame = w.receive_server_frame().await;
+    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
+        panic!("expected ChannelState");
+    };
+    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
     assert_eq!(
-        ChannelStatePayload::decode(bytes.as_slice()).unwrap().kind,
+        ChannelStatePayload::decode(legacy.payload.as_slice())
+            .unwrap()
+            .kind,
         "voice"
     );
-    let (id, bytes) = w.receive().await;
-    assert_eq!(id, PacketId::VoiceSession);
-    let credentials = VoiceSession::decode(bytes.as_slice()).unwrap();
+    let frame = w.receive_server_frame().await;
+    assert_eq!(frame.request_id, 0);
+    let Some(v5::server_frame::Body::VoiceSessionEvent(credentials)) = frame.body else {
+        panic!("expected VoiceSessionEvent");
+    };
     assert_eq!(credentials.channel_id, "voice");
     assert_eq!(credentials.route_id.len(), 16);
     assert_eq!(credentials.c2s_key.len(), 32);
