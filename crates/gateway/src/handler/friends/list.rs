@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::{
     domain::session,
     net::state::State,
-    proto::{FriendInfo, FriendListPayload},
+    proto::v5::{self, FriendInfo, PresenceStatus},
 };
 
 pub async fn handle_friend_list(
@@ -26,15 +26,15 @@ pub async fn handle_friend_list(
             user_id: fid.clone(),
             nickname: nick,
             status: presence
-                .map(|p| p.status.clone())
-                .unwrap_or_else(|| "OFFLINE".into()),
+                .map(|p| p.status)
+                .unwrap_or(PresenceStatus::Offline as i32),
             since: 0,
         });
     }
 
     outbound
-        .send(crate::net::outbound::ServerMessage::FriendList(
-            FriendListPayload { friends },
+        .send(crate::net::outbound::ServerMessage::ListFriendsResult(
+            v5::ListFriendsResult { friends },
         ))
         .await?;
     Ok(())

@@ -1,8 +1,8 @@
 use super::{
-    Arc, AsyncRead, AsyncWrite, AtomicUsize, BroadcastMsg, ConnGuard, PresenceEventPayload,
-    PresenceInfo, Result, State, TcpListener, channels, debug, error, handler, info, net, session,
-    tls, warn,
+    Arc, AsyncRead, AsyncWrite, AtomicUsize, BroadcastMsg, ConnGuard, Result, State, TcpListener,
+    channels, debug, error, handler, info, net, session, tls, warn,
 };
+use crate::proto::v5::{PresenceActivityType, PresenceEvent, PresenceInfo, PresenceStatus};
 
 /// Grace period for the first byte of a connection. A TLS client speaks immediately;
 /// an LNEx v2 client waits for the server HELLO and gets the explicit upgrade error.
@@ -119,8 +119,8 @@ pub(super) async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             PresenceInfo {
                 user_id: uid.clone(),
                 nickname: String::new(),
-                status: "OFFLINE".into(),
-                activity_type: None,
+                status: PresenceStatus::Offline as i32,
+                activity_type: PresenceActivityType::Unspecified as i32,
                 activity_text: None,
             },
         );
@@ -128,18 +128,18 @@ pub(super) async fn handle<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             .storage
             .save_presence(uid, "", "OFFLINE", None, None)
             .await;
-        let event = PresenceEventPayload {
+        let event = PresenceEvent {
             user_id: uid.clone(),
             nickname: String::new(),
-            status: "OFFLINE".into(),
-            activity_type: None,
+            status: PresenceStatus::Offline as i32,
+            activity_type: PresenceActivityType::Unspecified as i32,
             activity_text: None,
         };
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,
             exclude_session: Some(sid.clone()),
             target_session_id: None,
-            data: crate::net::outbound::ServerMessage::PresenceEvent((event).clone()),
+            data: crate::net::outbound::ServerMessage::PresenceEvent(event),
         });
     }
 

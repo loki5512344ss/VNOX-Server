@@ -1,5 +1,6 @@
 use super::*;
 use vnox_gateway::domain::session;
+use vnox_gateway::proto::v5::{self, client_frame::Body, server_frame::Body as Out};
 
 #[tokio::test]
 async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
@@ -21,74 +22,77 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
     q_err(w.queue(&s, &sid, &pull(), true).await, 2);
     b_err(w.blob(&s, &sid, &get("private"), true).await, 2);
     w.ping(&s, &sid).await;
-    w.dispatch_only(
-        &s,
-        &sid,
-        PacketId::JoinChannel,
-        &JoinChannelPayload {
-            channel_id: "general".into(),
-        }
-        .encode_to_vec(),
-    )
-    .await;
-    let frame = w.receive_server_frame().await;
-    assert_eq!(frame.request_id, 1);
-    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected ChannelState");
-    };
-    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
-    assert_eq!(
-        ChannelStatePayload::decode(legacy.payload.as_slice())
-            .unwrap()
-            .channel_id,
-        "general"
-    );
-    let mut broadcasts = s.broadcast.subscribe();
-    let chat = ChatMessagePayload {
-        message_id: db::account(),
-        channel_id: "general".into(),
-        content: "legacy chat".into(),
-        sender_id: "spoof".into(),
-        ..Default::default()
-    };
-    w.dispatch_only(&s, &sid, PacketId::ChatMessage, &chat.encode_to_vec())
+    let frame = w
+        .call_v5(
+            &s,
+            &sid,
+            client_frame(
+                43,
+                Body::JoinChannel(v5::JoinChannel {
+                    channel_id: "general".into(),
+                }),
+            ),
+        )
         .await;
+    let Some(Out::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
+    };
+    let snapshot = result.channel.unwrap();
+    assert_eq!(snapshot.channel_id, "general");
+    assert_eq!(snapshot.kind, v5::ChannelKind::Text as i32);
+    let mut broadcasts = s.broadcast.subscribe();
+    let frame = w
+        .call_v5(
+            &s,
+            &sid,
+            client_frame(
+                44,
+                Body::SendChatMessage(v5::SendChatMessage {
+                    message_id: db::account(),
+                    channel_id: "general".into(),
+                    content: "legacy chat".into(),
+                    ..Default::default()
+                }),
+            ),
+        )
+        .await;
+    let Some(Out::SendChatMessageResult(result)) = frame.body else {
+        panic!("expected SendChatMessageResult");
+    };
+    let sent = result.message.unwrap();
+    assert_eq!(sent.sender_id, actor.device_id);
+    assert_eq!(sent.content, "legacy chat");
     let event = broadcasts.recv().await.unwrap();
     let encoded = vnox_gateway::net::outbound::encode(&event.data, 0);
-    let body = &encoded[4..];
-    let frame = v5::ServerFrame::decode(body).unwrap();
-    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy broadcast");
+    let frame = v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    assert_eq!(frame.request_id, 0);
+    let Some(Out::ChatMessageEvent(event)) = frame.body else {
+        panic!("expected ChatMessageEvent broadcast");
     };
-    assert_eq!(legacy.packet_id, PacketId::ChatMessage as u32);
-    let message = ChatMessagePayload::decode(legacy.payload.as_slice()).unwrap();
+    let message = event.message.unwrap();
     assert_eq!(message.sender_id, actor.device_id);
     assert_eq!(message.content, "legacy chat");
     assert_eq!(s.storage.get_history("general", 50).await.unwrap().len(), 1);
-    w.dispatch_only(
-        &s,
-        &sid,
-        PacketId::JoinChannel,
-        &JoinChannelPayload {
-            channel_id: "voice".into(),
-        }
-        .encode_to_vec(),
-    )
-    .await;
-    let frame = w.receive_server_frame().await;
-    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected ChannelState");
+    let frame = w
+        .call_v5(
+            &s,
+            &sid,
+            client_frame(
+                45,
+                Body::JoinChannel(v5::JoinChannel {
+                    channel_id: "voice".into(),
+                }),
+            ),
+        )
+        .await;
+    let Some(Out::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
     };
-    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
-    assert_eq!(
-        ChannelStatePayload::decode(legacy.payload.as_slice())
-            .unwrap()
-            .kind,
-        "voice"
-    );
-    let frame = w.receive_server_frame().await;
+    let snapshot = result.channel.unwrap();
+    assert_eq!(snapshot.kind, v5::ChannelKind::Voice as i32);
+    let frame = w.receive_frame().await;
     assert_eq!(frame.request_id, 0);
-    let Some(v5::server_frame::Body::VoiceSessionEvent(credentials)) = frame.body else {
+    let Some(Out::VoiceSessionEvent(credentials)) = frame.body else {
         panic!("expected VoiceSessionEvent");
     };
     assert_eq!(credentials.channel_id, "voice");
@@ -102,14 +106,23 @@ async fn legacy_without_feature_retains_chat_join_ping_and_voice_session() {
     let current = session::get(&s.sessions, &sid).await.unwrap();
     assert_eq!(current.channel_id.as_deref(), Some("general"));
     assert_eq!(current.voice_channel_id.as_deref(), Some("voice"));
-    // Legacy chat remains usable while voice membership is active.
-    let chat = ChatMessagePayload {
-        message_id: db::account(),
-        content: "during voice".into(),
-        ..chat
-    };
-    w.dispatch_only(&s, &sid, PacketId::ChatMessage, &chat.encode_to_vec())
+    // Chat remains usable while voice membership is active.
+    let frame = w
+        .call_v5(
+            &s,
+            &sid,
+            client_frame(
+                46,
+                Body::SendChatMessage(v5::SendChatMessage {
+                    message_id: db::account(),
+                    channel_id: "general".into(),
+                    content: "during voice".into(),
+                    ..Default::default()
+                }),
+            ),
+        )
         .await;
+    assert!(matches!(frame.body, Some(Out::SendChatMessageResult(_))));
     assert_eq!(s.storage.get_history("general", 50).await.unwrap().len(), 2);
     d_err(w.device(&s, &sid, &registration(), true).await, 2);
     assert_eq!(

@@ -1,33 +1,26 @@
-use super::{
-    ChannelDeletePayload, ChannelListItem, ChannelListPayload, Message, Result, State, channels,
-    info, session,
-};
+use super::{Result, State, channels, info, session};
+use crate::{handler::chat::wire, net::outbound::ServerMessage, proto::v5};
 
-/// Handle a ChannelDelete request — remove the channel from the store and
+/// Handle a DeleteChannel request — remove the channel from the store and
 /// broadcast the deletion to all sessions.
 pub async fn handle_channel_delete(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::DeleteChannel,
     state: &State,
 ) -> Result<()> {
-    let req = ChannelDeletePayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
     };
 
-    // Protect default channels from deletion.
     if req.channel_id == "general" || req.channel_id == "voice" {
-        outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::PermissionDenied as u32,
-                    message: "cannot delete default channels".into(),
-                },
+        return outbound
+            .send(wire::error(
+                v5::ErrorCode::Forbidden,
+                "cannot delete default channels",
             ))
-            .await?;
-        return Ok(());
+            .await;
     }
 
     let access = state.access.write().await;
@@ -40,8 +33,7 @@ pub async fn handle_channel_delete(
     .await?
     {
         drop(access);
-        super::super::denied(outbound).await?;
-        return Ok(());
+        return super::super::denied(outbound).await;
     }
     if channel
         .as_ref()
@@ -50,12 +42,9 @@ pub async fn handle_channel_delete(
     {
         drop(access);
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::PermissionDenied as u32,
-                    message: "forum contains topics; deletion is disabled to preserve its posts"
-                        .into(),
-                },
+            .send(wire::error(
+                v5::ErrorCode::Forbidden,
+                "forum contains topics; deletion is disabled to preserve its posts",
             ))
             .await;
     }
@@ -80,7 +69,7 @@ pub async fn handle_channel_delete(
             state,
             child.guild_id.as_deref(),
             None,
-            crate::net::outbound::ServerMessage::ChannelEdit(crate::proto::ChannelEdit {
+            ServerMessage::ChannelEditedEvent(v5::ChannelEditedEvent {
                 channel_id: child.id,
                 channel_name: child.name,
                 parent_id: Some(String::new()),
@@ -98,7 +87,7 @@ pub async fn handle_channel_delete(
         super::super::notify_global(
             state,
             None,
-            crate::net::outbound::ServerMessage::ChannelDelete(ChannelDeletePayload {
+            ServerMessage::ChannelDeletedEvent(v5::ChannelDeletedEvent {
                 channel_id: req.channel_id.clone(),
             }),
         );
@@ -106,15 +95,9 @@ pub async fn handle_channel_delete(
     drop(access);
 
     if !existed {
-        outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::ChannelNotFound as u32,
-                    message: "channel not found".into(),
-                },
-            ))
-            .await?;
-        return Ok(());
+        return outbound
+            .send(wire::error(v5::ErrorCode::NotFound, "channel not found"))
+            .await;
     }
 
     info!(
@@ -132,39 +115,35 @@ pub async fn handle_channel_delete(
                 .as_ref()
                 .and_then(|channel| channel.guild_id.as_deref()),
             None,
-            crate::net::outbound::ServerMessage::ChannelDelete(ChannelDeletePayload {
+            ServerMessage::ChannelDeletedEvent(v5::ChannelDeletedEvent {
                 channel_id: req.channel_id.clone(),
             }),
         )
         .await?;
     }
-
-    Ok(())
+    outbound
+        .send(ServerMessage::DeleteChannelResult(
+            v5::DeleteChannelResult {},
+        ))
+        .await
 }
 
-/// Handle a ChannelList request — reply with known channels, optionally filtered by guild_id.
+/// Handle a ListChannels request — reply with known channels, optionally filtered by guild_id.
 pub async fn handle_channel_list(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::ListChannels,
     state: &State,
 ) -> Result<()> {
     let Some(sess) = session::get(&state.sessions, session_id).await else {
         return Ok(());
     };
     let guilds = state.storage.list_user_guilds(&sess.user_id).await?;
-
-    // Decode optional guild_id filter from request.
-    let filter_guild_id = if !payload.is_empty() {
-        let req = ChannelListPayload::decode(payload).ok();
-        req.and_then(|r| r.guild_id)
-    } else {
-        None
-    };
+    let filter_guild_id = req.guild_id;
 
     let mut channels = channels::list(&state.channels).await;
     channels.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
-    let items: Vec<ChannelListItem> = channels
+    let items: Vec<v5::ChannelListItem> = channels
         .iter()
         .filter(|c| {
             c.guild_id
@@ -178,23 +157,19 @@ pub async fn handle_channel_list(
                 .unwrap_or(true)
         })
         .filter(|c| super::super::visible_kind(&c.kind, &sess))
-        .map(|c| ChannelListItem {
+        .map(|c| v5::ChannelListItem {
             channel_id: c.id.clone(),
             channel_name: c.name.clone(),
-            kind: c.kind.as_str().into(),
+            kind: wire::channel_kind_to_v5(&c.kind),
             guild_id: c.guild_id.clone(),
             parent_id: c.parent_id.clone(),
             position: c.position,
         })
         .collect();
-    let p = ChannelListPayload {
-        channels: items,
-        guild_id: None,
-    };
     outbound
-        .send(crate::net::outbound::ServerMessage::ChannelList(
-            (p).clone(),
-        ))
-        .await?;
-    Ok(())
+        .send(ServerMessage::ListChannelsResult(v5::ListChannelsResult {
+            channels: items,
+            guild_id: None,
+        }))
+        .await
 }

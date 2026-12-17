@@ -1,0 +1,76 @@
+syntax = "proto3";
+package lnex.v5;
+
+import "lnex/v5/social/presence.proto";
+
+enum FriendEventType {
+  FRIEND_EVENT_TYPE_UNSPECIFIED = 0;
+  REQUEST_RECEIVED = 1;
+  REQUEST_ACCEPTED = 2;
+  FRIEND_REMOVED = 3;
+}
+
+message RequestFriend {
+  string to_user_id = 1;
+}
+
+message RequestFriendResult {
+  string to_user_id = 1;
+}
+
+message AcceptFriend {
+  string from_user_id = 1;
+}
+
+message AcceptFriendResult {
+  string from_user_id = 1;
+}
+
+message DeclineFriend {
+  string from_user_id = 1;
+}
+
+message DeclineFriendResult {}
+
+message RemoveFriend {
+  string user_id = 1;
+}
+
+message RemoveFriendResult {}
+
+message FriendInfo {
+  string user_id = 1;
+  string nickname = 2;
+  PresenceStatus status = 3;
+  int64 since = 4;
+}
+
+message ListFriends {}
+
+message ListFriendsResult {
+  repeated FriendInfo friends = 1;
+}
+
+message BlockUser {
+  string user_id = 1;
+}
+
+message BlockUserResult {}
+
+message UnblockUser {
+  string user_id = 1;
+}
+
+message UnblockUserResult {}
+
+message ListBlocks {}
+
+message ListBlocksResult {
+  repeated string blocked = 1;
+}
+
+message FriendEvent {
+  FriendEventType event = 1;
+  string user_id = 2;
+  optional string nickname = 3;
+}

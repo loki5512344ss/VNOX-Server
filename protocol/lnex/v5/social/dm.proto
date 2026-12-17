@@ -1,0 +1,58 @@
+syntax = "proto3";
+package lnex.v5;
+
+message DmMessage {
+  string dm_id = 1;
+  string sender_id = 2;
+  string content = 3;
+  int64 timestamp = 4;
+}
+
+message StartDm {
+  string target_user_id = 1;
+}
+
+message StartDmResult {
+  string dm_id = 1;
+  string other_user_id = 2;
+  string other_nickname = 3;
+  repeated DmMessage messages = 4;
+  uint32 unread_count = 5;
+  string other_account_id = 6;
+}
+
+message SendDm {
+  string dm_id = 1;
+  string content = 2;
+}
+
+message SendDmResult {
+  string dm_id = 1;
+  string sender_id = 2;
+  string content = 3;
+  int64 timestamp = 4;
+}
+
+message DmMessageEvent {
+  string dm_id = 1;
+  string sender_id = 2;
+  string content = 3;
+  int64 timestamp = 4;
+}
+
+message GetDmHistory {
+  string dm_id = 1;
+  optional string search_query = 2;
+  optional int64 limit = 3;
+}
+
+message GetDmHistoryResult {
+  string dm_id = 1;
+  repeated DmMessage messages = 2;
+}
+
+message AckDmRead {
+  string dm_id = 1;
+}
+
+message AckDmReadResult {}

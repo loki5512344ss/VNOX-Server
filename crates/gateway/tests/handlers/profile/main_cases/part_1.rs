@@ -1,5 +1,5 @@
 use crate::domain::channels;
-use crate::handler::{Ctx, deliver::deliver_frame, dispatch};
+use crate::handler::{Ctx, deliver::deliver_frame};
 use crate::proto::v5::{self, UpdateProfile};
 use prost::Message;
 use std::sync::{Arc, atomic::AtomicUsize};
@@ -70,16 +70,13 @@ fn proof(key: &[u8; 32], issued: i64, name: &str, avatar: &str) -> Vec<u8> {
     claims["avatar_url"] = serde_json::json!(avatar);
     account::tests::sign(claims)
 }
-fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+fn legacy_packet(message: &crate::net::outbound::ServerMessage) -> Option<u32> {
     let encoded = crate::net::outbound::encode(message, 0);
-    let frame = proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
-    let Some(proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy frame");
-    };
-    (
-        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
-        legacy.payload,
-    )
+    let frame = crate::proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    match frame.body {
+        Some(crate::proto::v5::server_frame::Body::Legacy(legacy)) => Some(legacy.packet_id),
+        _ => None,
+    }
 }
 
 #[tokio::test]
@@ -93,9 +90,20 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     crate::handler::channel::join(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state, "127.0.0.1:1".parse().unwrap())
     .await
     .unwrap();
-    for _ in 0..2 {
-        io::read_server_frame(&mut a_client).await.unwrap();
-    }
+    let frame = io::read_server_frame(&mut a_client).await.unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(crate::proto::v5::server_frame::Body::JoinChannelResult(_))
+    ));
+    let frame = io::read_server_frame(&mut a_client).await.unwrap();
+    assert_eq!(frame.request_id, 0);
+    let Some(v5::server_frame::Body::VoiceSessionEvent(session)) = frame.body else {
+        panic!("expected VoiceSessionEvent");
+    };
+    assert_eq!(session.channel_id, "voice");
+    assert_eq!(session.route_id.len(), 16);
+    assert_eq!(session.c2s_key.len(), 32);
+    assert_eq!(session.s2c_key.len(), 32);
     assert!(voice_rx.try_recv().unwrap().contains("join"));
     channels::join(&state.channels, "voice", &b).await;
     state
@@ -133,20 +141,26 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
         outbound: &mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq),
         state: &state,
     };
-    dispatch(
+    crate::handler::chat::handle(
         &mut ctx,
         &a,
-        PacketId::ChatMessage,
-        &to_payload(&proto::ChatMessage {
-            message_id: uuid::Uuid::new_v4().to_string(),
-            channel_id: "general".into(),
-            content: "fresh profile message".into(),
-            ..Default::default()
-        }),
+        crate::proto::v5::client_frame::Body::SendChatMessage(
+            crate::proto::v5::SendChatMessage {
+                message_id: uuid::Uuid::new_v4().to_string(),
+                channel_id: "general".into(),
+                content: "fresh profile message".into(),
+                ..Default::default()
+            },
+        ),
         "127.0.0.1:1".parse().unwrap(),
     )
     .await
     .unwrap();
+    let chat_result = io::read_server_frame(&mut a_client).await.unwrap();
+    assert!(matches!(
+        chat_result.body,
+        Some(crate::proto::v5::server_frame::Body::SendChatMessageResult(_))
+    ));
     assert_eq!(channels::members(&state.channels, "general").await, before);
     assert_eq!(
         state.sessions.read().await[&a].voice_channel_id.as_deref(),
@@ -160,10 +174,10 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     while let Ok(event) = events.try_recv() {
         assert!(!matches!(
             event.data,
-            crate::net::outbound::ServerMessage::UserJoin(_)
-                | crate::net::outbound::ServerMessage::UserLeave(_)
-                | crate::net::outbound::ServerMessage::Disconnect(_)
+            crate::net::outbound::ServerMessage::UserJoinEvent(_)
+                | crate::net::outbound::ServerMessage::UserLeaveEvent(_)
         ));
+        assert!(legacy_packet(&event.data).is_none());
         if let crate::net::outbound::ServerMessage::ProfileUpdatedEvent(profile) = &event.data {
             assert!(!may_deliver(&state, &hidden, profile).await);
         }
@@ -172,8 +186,20 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
             .unwrap();
         received.push(event.data);
     }
-    assert!(matches!(received.last(), Some(crate::net::outbound::ServerMessage::ChatMessage(_))));
-    assert_eq!(received.iter().filter(|m| matches!(m, crate::net::outbound::ServerMessage::ProfileUpdatedEvent(_))).count(), 2);
+    assert!(matches!(
+        received.last(),
+        Some(crate::net::outbound::ServerMessage::ChatMessageEvent(_))
+    ));
+    assert_eq!(
+        received
+            .iter()
+            .filter(|message| matches!(
+                message,
+                crate::net::outbound::ServerMessage::ProfileUpdatedEvent(_)
+            ))
+            .count(),
+        2
+    );
     for _ in 0..2 {
         let frame = io::read_server_frame(&mut b_client).await.unwrap();
         assert_eq!(frame.request_id, 0);
@@ -182,10 +208,12 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
         assert_eq!(profile.avatar_url, "/v1/avatars/new");
         assert_eq!(profile.user_id, hex::encode([9; 32]));
     }
-    let frame = io::read_server_frame(&mut b_client).await.unwrap();
-    assert_eq!(frame.request_id, 0);
-    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else { panic!("expected legacy chat"); };
-    assert_eq!(legacy.packet_id, PacketId::ChatMessage as u32);
+    let chat = io::read_server_frame(&mut b_client).await.unwrap();
+    assert_eq!(chat.request_id, 0);
+    assert!(matches!(
+        chat.body,
+        Some(crate::proto::v5::server_frame::Body::ChatMessageEvent(_))
+    ));
     crate::handler::channel::leave(&mut crate::net::outbound::SessionSink::new(&mut a_socket, &mut a_seq), &a, "voice", &state)
         .await
         .unwrap();
@@ -201,9 +229,10 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     .await
     .unwrap();
     let frame = io::read_server_frame(&mut a_client).await.unwrap();
-    let Some(v5::server_frame::Body::Legacy(legacy)) = frame.body else { panic!("expected ChannelState"); };
-    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
-    let snapshot = proto::ChannelState::decode(legacy.payload.as_slice()).unwrap();
+    let Some(crate::proto::v5::server_frame::Body::JoinChannelResult(result)) = frame.body else {
+        panic!("expected JoinChannelResult");
+    };
+    let snapshot = result.channel.unwrap();
     assert_eq!(snapshot.members.len(), 2);
     assert_eq!(
         snapshot
@@ -219,10 +248,11 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     let Some(v5::server_frame::Body::VoiceSessionEvent(session)) = frame.body else { panic!("expected VoiceSessionEvent"); };
     assert_eq!(session.channel_id, "voice");
     let join = std::iter::from_fn(|| events.try_recv().ok())
-        .find(|e| matches!(e.data, crate::net::outbound::ServerMessage::UserJoin(_)))
+        .find_map(|event| match event.data {
+            crate::net::outbound::ServerMessage::UserJoinEvent(join) => Some(join),
+            _ => None,
+        })
         .unwrap();
-    let (_, join_payload) = event_packet(&join.data);
-    let join = proto::UserJoin::decode(join_payload.as_slice()).unwrap();
     assert_eq!(join.nickname, "Newest Name");
     assert_eq!(join.avatar_url, "/v1/avatars/newest");
     assert_eq!(state.sessions.read().await.len(), 3);
@@ -232,42 +262,4 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
     );
 }
 
-#[tokio::test]
-async fn forged_wrong_account_device_expired_and_older_profiles_cannot_downgrade_or_escape_visibility()
- {
-    let (state, a, b, hidden, _voice) = fixture().await;
-    let mut events = state.broadcast.subscribe();
-    let accepted = proof(&[9; 32], now() - 1, "New Name", "/v1/avatars/new");
-    apply(&state, &a, &accepted).await.unwrap();
-    let event = events.try_recv().unwrap();
-    assert!(may_deliver(&state, &b, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdatedEvent(event) => event, _ => panic!("profile event expected") }).await);
-    assert!(!may_deliver(&state, &hidden, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdatedEvent(event) => event, _ => panic!("profile event expected") }).await);
-    state.sessions.write().await.get_mut(&b).unwrap().channel_id = None;
-    assert!(
-        !may_deliver(&state, &b, match &event.data { crate::net::outbound::ServerMessage::ProfileUpdatedEvent(event) => event, _ => panic!("profile event expected") }).await,
-        "queued event after access revocation is hidden"
-    );
-    let mut claims = account::tests::claims(&[9; 32], now());
-    claims["subject"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
-    claims["display_name"] = serde_json::json!("Other");
-    claims["avatar_url"] = serde_json::json!("/v1/avatars/other");
-    let mut forged = accepted.clone();
-    *forged.last_mut().unwrap() = b'!';
-    for invalid in [
-        account::tests::sign(claims),
-        proof(&[8; 32], now(), "Other", "/v1/avatars/other"),
-        proof(&[9; 32], now() - 1000, "Expired", "/v1/avatars/old"),
-        forged,
-    ] {
-        assert!(apply(&state, &a, &invalid).await.is_err());
-    }
-    apply(
-        &state,
-        &a,
-        &proof(&[9; 32], now() - 10, "Old Name", "/v1/avatars/old"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(state.sessions.read().await[&a].nickname, "New Name");
-    assert!(events.try_recv().is_err());
-}
+

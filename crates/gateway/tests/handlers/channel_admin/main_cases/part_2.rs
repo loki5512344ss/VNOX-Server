@@ -23,20 +23,20 @@ async fn node_administration_never_bypasses_another_guilds_channel_permissions()
         request(
             &state,
             &admin,
-            PacketId::ChannelCreate,
             create("private-new", Some(guild.clone())),
         )
         .await,
     );
-    let collision = request(
-        &state,
-        &admin,
-        PacketId::ChannelCreate,
-        create("private", None),
-    )
-    .await
-    .unwrap();
-    assert_eq!(collision.0.packet_id, PacketId::Error as u16);
+    let collision = request(&state, &admin, create("private", None))
+        .await
+        .unwrap();
+    let Some(Out::Error(error)) = collision.body else {
+        panic!("expected top-level Error");
+    };
+    assert_eq!(
+        v5::codes::error_code_or_internal(error.code),
+        v5::ErrorCode::Conflict
+    );
     assert_eq!(
         channels::get_channel(&state.channels, "private")
             .await
@@ -57,30 +57,8 @@ async fn node_administration_never_bypasses_another_guilds_channel_permissions()
         Some(guild.clone())
     );
 
-    deny(
-        request(
-            &state,
-            &admin,
-            PacketId::ChannelEdit,
-            to_payload(&proto::ChannelEdit {
-                channel_id: "private".into(),
-                channel_name: "Stolen".into(),
-                ..Default::default()
-            }),
-        )
-        .await,
-    );
-    deny(
-        request(
-            &state,
-            &admin,
-            PacketId::ChannelDelete,
-            to_payload(&proto::ChannelDelete {
-                channel_id: "private".into(),
-            }),
-        )
-        .await,
-    );
+    deny(request(&state, &admin, edit("private", "Stolen")).await);
+    deny(request(&state, &admin, delete("private")).await);
     assert_eq!(
         channels::get_channel(&state.channels, "private")
             .await
@@ -89,17 +67,7 @@ async fn node_administration_never_bypasses_another_guilds_channel_permissions()
         "Private"
     );
     let owner = session::create(&state.sessions, "guild-owner-device".into(), "Owner".into()).await;
-    request(
-        &state,
-        &owner.session_id,
-        PacketId::ChannelEdit,
-        to_payload(&proto::ChannelEdit {
-            channel_id: "private".into(),
-            channel_name: "Owner edit".into(),
-            ..Default::default()
-        }),
-    )
-    .await;
+    ok(request(&state, &owner.session_id, edit("private", "Owner edit")).await);
     assert_eq!(
         channels::get_channel(&state.channels, "private")
             .await
@@ -114,51 +82,25 @@ async fn node_administration_never_bypasses_another_guilds_channel_permissions()
 #[tokio::test]
 async fn global_created_renamed_and_deleted_channels_survive_fresh_storage_bootstrap() {
     let (state, admin, _second, other, dir) = fixture().await;
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelCreate,
-        create("persistent-global", None),
-    )
-    .await;
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelCreate,
-        create("deleted-global", None),
-    )
-    .await;
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelDelete,
-        to_payload(&proto::ChannelDelete {
-            channel_id: "deleted-global".into(),
-        }),
-    )
-    .await;
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelEdit,
-        to_payload(&proto::ChannelEdit {
-            channel_id: "persistent-global".into(),
-            channel_name: "Saved name".into(),
-            ..Default::default()
-        }),
-    )
-    .await;
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelEdit,
-        to_payload(&proto::ChannelEdit {
-            channel_id: "general".into(),
-            channel_name: "Saved bootstrap name".into(),
-            ..Default::default()
-        }),
-    )
-    .await;
+    ok(request(&state, &admin, create("persistent-global", None)).await);
+    ok(request(&state, &admin, create("deleted-global", None)).await);
+    ok(request(&state, &admin, delete("deleted-global")).await);
+    ok(
+        request(
+            &state,
+            &admin,
+            edit("persistent-global", "Saved name"),
+        )
+        .await,
+    );
+    ok(
+        request(
+            &state,
+            &admin,
+            edit("general", "Saved bootstrap name"),
+        )
+        .await,
+    );
     let (mut stream, _peer) = tokio::io::duplex(65536);
     super::join(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &other, "persistent-global", &state, "127.0.0.1:1".parse().unwrap())
     .await
@@ -202,32 +144,33 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
     let shared = state.clone();
     let actor = admin.clone();
     let task = tokio::spawn(async move {
-        super::handle_channel_create(&mut crate::net::outbound::SessionSink::new(&mut socket, &mut 0), &actor, &create("ordered-global", None), &shared)
+        super::handle_channel_create(
+            &mut crate::net::outbound::SessionSink::new(&mut socket, &mut 0),
+            &actor,
+            create_request("ordered-global", None),
+            &shared,
+        )
         .await
     });
     let created = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
         .await
         .unwrap()
         .unwrap();
-    let (packet, _) = event_packet(&created.data);
-    assert_eq!(packet, PacketId::ChannelCreate);
+    assert!(matches!(
+        event_body(&created.data),
+        Out::ChannelCreatedEvent(_)
+    ));
     assert!(
         !task.is_finished(),
         "creator socket intentionally blocked before its response"
     );
-    request(
-        &state,
-        &admin,
-        PacketId::ChannelDelete,
-        to_payload(&proto::ChannelDelete {
-            channel_id: "ordered-global".into(),
-        }),
-    )
-    .await;
+    ok(request(&state, &admin, delete("ordered-global")).await);
     let deleted = events.try_recv().unwrap();
-    let (packet, _) = event_packet(&deleted.data);
-    assert_eq!(packet, PacketId::ChannelDelete);
-    crate::net::io::read_packet(&mut client).await.unwrap();
+    assert!(matches!(
+        event_body(&deleted.data),
+        Out::ChannelDeletedEvent(_)
+    ));
+    crate::net::io::read_server_frame(&mut client).await.unwrap();
     task.await.unwrap().unwrap();
     assert!(
         events.try_recv().is_err(),
@@ -243,14 +186,8 @@ async fn global_create_notification_precedes_delete_even_when_creator_socket_is_
 }
 use super::State;
 use crate::domain::storage::ChannelCache;
-fn event_packet(message: &crate::net::outbound::ServerMessage) -> (PacketId, Vec<u8>) {
+fn event_body(message: &crate::net::outbound::ServerMessage) -> Out {
     let encoded = crate::net::outbound::encode(message, 0);
-    let frame = proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
-    let Some(proto::v5::server_frame::Body::Legacy(legacy)) = frame.body else {
-        panic!("expected Legacy frame");
-    };
-    (
-        PacketId::from_u16(u16::try_from(legacy.packet_id).unwrap()).unwrap(),
-        legacy.payload,
-    )
+    let frame = v5::ServerFrame::decode(&encoded[4..]).unwrap();
+    frame.body.expect("event body")
 }

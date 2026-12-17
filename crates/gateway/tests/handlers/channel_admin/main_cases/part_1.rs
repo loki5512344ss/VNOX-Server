@@ -1,7 +1,7 @@
 use crate::{
     domain::{channels, config, session, storage::Storage},
-    handler::{Ctx, dispatch},
-    proto::{self, PacketId, to_payload},
+    handler::{Ctx, chat},
+    proto::v5::{self, client_frame::Body, server_frame::Body as Out},
 };
 use prost::Message;
 use std::sync::{Arc, atomic::AtomicUsize};
@@ -75,44 +75,62 @@ pub(super) async fn fixture() -> (State, String, String, String, std::path::Path
 pub(super) async fn request(
     state: &State,
     sid: &str,
-    packet: PacketId,
-    payload: Vec<u8>,
-) -> Option<(proto::PacketHeader, Vec<u8>)> {
+    body: Body,
+) -> Option<v5::ServerFrame> {
     let (mut stream, mut client) = tokio::io::duplex(65536);
     let mut seq = 0;
-    dispatch(
-        &mut Ctx {
-            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
+    {
+        let mut sink = crate::net::outbound::SessionSink::new(&mut stream, &mut seq);
+        sink.set_request_id(42);
+        let mut ctx = Ctx {
+            outbound: &mut sink,
             state,
-        },
-        sid,
-        packet,
-        &payload,
-        "127.0.0.1:1".parse().unwrap(),
-    )
-    .await
-    .unwrap();
+        };
+        chat::handle(&mut ctx, sid, body, "127.0.0.1:1".parse().unwrap())
+            .await
+            .unwrap();
+    }
     drop(stream);
-    crate::net::io::read_packet(&mut client).await.ok()
+    crate::net::io::read_server_frame(&mut client).await.ok()
 }
-fn create(id: &str, guild: Option<String>) -> Vec<u8> {
-    to_payload(&proto::ChannelCreate {
+pub(super) fn create_request(id: &str, guild: Option<String>) -> v5::CreateChannel {
+    v5::CreateChannel {
         channel_id: id.into(),
         channel_name: "New channel".into(),
-        kind: "text".into(),
+        kind: v5::ChannelKind::Text as i32,
         guild_id: guild,
+        ..Default::default()
+    }
+}
+fn create(id: &str, guild: Option<String>) -> Body {
+    Body::CreateChannel(create_request(id, guild))
+}
+fn edit(id: &str, name: &str) -> Body {
+    Body::EditChannel(v5::EditChannel {
+        channel_id: id.into(),
+        channel_name: name.into(),
         ..Default::default()
     })
 }
-fn deny(response: Option<(proto::PacketHeader, Vec<u8>)>) {
-    let (header, payload) = response.expect("permission error response");
-    assert_eq!(header.packet_id, PacketId::Error as u16);
-    assert_eq!(
-        proto::ErrorPayload::decode(payload.as_slice())
-            .unwrap()
-            .code,
-        proto::ErrorCode::PermissionDenied as u32
-    );
+fn delete(id: &str) -> Body {
+    Body::DeleteChannel(v5::DeleteChannel {
+        channel_id: id.into(),
+    })
+}
+fn error_code(response: Option<v5::ServerFrame>) -> v5::ErrorCode {
+    let frame = response.expect("permission error response");
+    let Some(Out::Error(error)) = frame.body else {
+        panic!("expected top-level Error");
+    };
+    v5::codes::error_code_or_internal(error.code)
+}
+fn deny(response: Option<v5::ServerFrame>) {
+    assert_eq!(error_code(response), v5::ErrorCode::Forbidden);
+}
+fn ok(response: Option<v5::ServerFrame>) -> Out {
+    let frame = response.expect("success response");
+    assert_eq!(frame.request_id, 42);
+    frame.body.expect("response body")
 }
 
 #[tokio::test]
@@ -120,29 +138,14 @@ async fn listed_account_and_second_device_can_manage_global_channels_but_same_ke
  {
     let (state, admin, second, other, dir) = fixture().await;
     let mut events = state.broadcast.subscribe();
-    deny(
-        request(
-            &state,
-            &other,
-            PacketId::ChannelCreate,
-            create("blocked", None),
-        )
-        .await,
-    );
+    deny(request(&state, &other, create("blocked", None)).await);
     assert!(
         channels::get_channel(&state.channels, "blocked")
             .await
             .is_none()
     );
-    let created = request(
-        &state,
-        &admin,
-        PacketId::ChannelCreate,
-        create("global", None),
-    )
-    .await
-    .unwrap();
-    assert_eq!(created.0.packet_id, PacketId::ChannelState as u16);
+    let created = ok(request(&state, &admin, create("global", None)).await);
+    assert!(matches!(created, Out::CreateChannelResult(_)));
     let notification = events.try_recv().unwrap();
     assert_eq!(notification.channel_id, None);
     assert_eq!(notification.target_session_id, None);
@@ -155,30 +158,15 @@ async fn listed_account_and_second_device_can_manage_global_channels_but_same_ke
             .await
             .is_some()
     );
-    deny(
+    deny(request(&state, &other, edit("global", "Stolen")).await);
+    ok(
         request(
             &state,
-            &other,
-            PacketId::ChannelEdit,
-            to_payload(&proto::ChannelEdit {
-                channel_id: "global".into(),
-                channel_name: "Stolen".into(),
-                ..Default::default()
-            }),
+            &second,
+            edit("global", "Renamed by same account"),
         )
         .await,
     );
-    request(
-        &state,
-        &second,
-        PacketId::ChannelEdit,
-        to_payload(&proto::ChannelEdit {
-            channel_id: "global".into(),
-            channel_name: "Renamed by same account".into(),
-            ..Default::default()
-        }),
-    )
-    .await;
     assert_eq!(
         channels::get_channel(&state.channels, "global")
             .await
@@ -186,43 +174,15 @@ async fn listed_account_and_second_device_can_manage_global_channels_but_same_ke
             .name,
         "Renamed by same account"
     );
-    deny(
-        request(
-            &state,
-            &other,
-            PacketId::ChannelDelete,
-            to_payload(&proto::ChannelDelete {
-                channel_id: "global".into(),
-            }),
-        )
-        .await,
-    );
-    request(
-        &state,
-        &second,
-        PacketId::ChannelDelete,
-        to_payload(&proto::ChannelDelete {
-            channel_id: "global".into(),
-        }),
-    )
-    .await;
+    deny(request(&state, &other, delete("global")).await);
+    ok(request(&state, &second, delete("global")).await);
     assert!(
         channels::get_channel(&state.channels, "global")
             .await
             .is_none()
     );
     for id in ["general", "voice"] {
-        deny(
-            request(
-                &state,
-                &admin,
-                PacketId::ChannelDelete,
-                to_payload(&proto::ChannelDelete {
-                    channel_id: id.into(),
-                }),
-            )
-            .await,
-        );
+        deny(request(&state, &admin, delete(id)).await);
         assert!(channels::get_channel(&state.channels, id).await.is_some());
     }
     drop(state);

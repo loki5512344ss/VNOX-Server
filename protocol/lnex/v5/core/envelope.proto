@@ -9,8 +9,14 @@ import "lnex/v5/core/handshake.proto";
 import "lnex/v5/devices/voice.proto";
 
 // imports: chat group
+import "lnex/v5/chat/chat.proto";
+import "lnex/v5/channels/channels.proto";
 
 // imports: social group
+import "lnex/v5/social/dm.proto";
+import "lnex/v5/social/e2ee_dm.proto";
+import "lnex/v5/social/friends.proto";
+import "lnex/v5/social/presence.proto";
 
 // imports: content group
 import "lnex/v5/guilds/guilds.proto";
@@ -53,8 +59,39 @@ message ClientFrame {
     GetMediaSession get_media_session = 28;
 
     // client bodies: chat group (tags 4-14, 29-99)
+    SendChatMessage send_chat_message = 4;
+    JoinChannel join_channel = 5;
+    LeaveChannel leave_channel = 6;
+    CreateChannel create_channel = 7;
+    DeleteChannel delete_channel = 8;
+    EditChannel edit_channel = 9;
+    ListChannels list_channels = 10;
+    AddReaction add_reaction = 11;
+    RemoveReaction remove_reaction = 12;
+    EditMessage edit_message = 13;
+    DeleteMessage delete_message = 14;
+    StartTyping start_typing = 29;
+    UpdateReadReceipt update_read_receipt = 30;
 
     // client bodies: social group (tags 100-199)
+    StartDm start_dm = 100;
+    SendDm send_dm = 101;
+    GetDmHistory get_dm_history = 102;
+    AckDmRead ack_dm_read = 103;
+    ExchangeE2eeDmKey exchange_e2ee_dm_key = 104;
+    AckE2eeDmKeyExchange ack_e2ee_dm_key_exchange = 105;
+    SendE2eeDm send_e2ee_dm = 106;
+    GetE2eeDmHistory get_e2ee_dm_history = 107;
+    RequestFriend request_friend = 108;
+    AcceptFriend accept_friend = 109;
+    DeclineFriend decline_friend = 110;
+    RemoveFriend remove_friend = 111;
+    ListFriends list_friends = 112;
+    BlockUser block_user = 113;
+    UnblockUser unblock_user = 114;
+    ListBlocks list_blocks = 115;
+    UpdatePresence update_presence = 116;
+    SyncPresence sync_presence = 117;
 
     // client bodies: content group (tags 200-299)
     CreateGuild create_guild = 200;
@@ -112,8 +149,59 @@ message ServerFrame {
     MediaSession media_session = 28;
 
     // server bodies: chat group (tags 6-14, 29-99)
+    ChatMessageEvent chat_message_event = 6;
+    SendChatMessageResult send_chat_message_result = 7;
+    ChatHistoryEvent chat_history_event = 8;
+    JoinChannelResult join_channel_result = 9;
+    UserJoinEvent user_join_event = 10;
+    UserLeaveEvent user_leave_event = 11;
+    TypingEvent typing_event = 12;
+    ReadReceiptEvent read_receipt_event = 13;
+    StartTypingResult start_typing_result = 14;
+    UpdateReadReceiptResult update_read_receipt_result = 29;
+    AddReactionResult add_reaction_result = 30;
+    RemoveReactionResult remove_reaction_result = 31;
+    ReactionAddedEvent reaction_added_event = 32;
+    ReactionRemovedEvent reaction_removed_event = 33;
+    MessageEditedEvent message_edited_event = 34;
+    MessageDeletedEvent message_deleted_event = 35;
+    EditMessageResult edit_message_result = 36;
+    DeleteMessageResult delete_message_result = 37;
+    LeaveChannelResult leave_channel_result = 38;
+    CreateChannelResult create_channel_result = 39;
+    DeleteChannelResult delete_channel_result = 40;
+    EditChannelResult edit_channel_result = 41;
+    ListChannelsResult list_channels_result = 42;
+    ChannelCreatedEvent channel_created_event = 43;
+    ChannelEditedEvent channel_edited_event = 44;
+    ChannelDeletedEvent channel_deleted_event = 45;
+    VoiceStateEvent voice_state_event = 46;
 
     // server bodies: social group (tags 100-199)
+    StartDmResult start_dm_result = 100;
+    SendDmResult send_dm_result = 101;
+    GetDmHistoryResult get_dm_history_result = 102;
+    AckDmReadResult ack_dm_read_result = 103;
+    ExchangeE2eeDmKeyResult exchange_e2ee_dm_key_result = 104;
+    AckE2eeDmKeyExchangeResult ack_e2ee_dm_key_exchange_result = 105;
+    SendE2eeDmResult send_e2ee_dm_result = 106;
+    GetE2eeDmHistoryResult get_e2ee_dm_history_result = 107;
+    RequestFriendResult request_friend_result = 108;
+    AcceptFriendResult accept_friend_result = 109;
+    DeclineFriendResult decline_friend_result = 110;
+    RemoveFriendResult remove_friend_result = 111;
+    ListFriendsResult list_friends_result = 112;
+    BlockUserResult block_user_result = 113;
+    UnblockUserResult unblock_user_result = 114;
+    ListBlocksResult list_blocks_result = 115;
+    UpdatePresenceResult update_presence_result = 116;
+    SyncPresenceResult sync_presence_result = 117;
+    DmMessageEvent dm_message_event = 118;
+    E2eeDmKeyExchangeEvent e2ee_dm_key_exchange_event = 119;
+    E2eeDmKeyExchangeAckEvent e2ee_dm_key_exchange_ack_event = 120;
+    E2eeDmMessageEvent e2ee_dm_message_event = 121;
+    FriendEvent friend_event = 122;
+    PresenceEvent presence_event = 123;
 
     // server bodies: content group (tags 200-299)
     CreateGuildResult create_guild_result = 200;

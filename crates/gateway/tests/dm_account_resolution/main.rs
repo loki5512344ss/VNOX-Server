@@ -20,7 +20,7 @@ struct PublicDmStartResponse {
     #[prost(string, tag = "3")]
     other_nickname: String,
     #[prost(message, repeated, tag = "4")]
-    messages: Vec<DmMessage>,
+    messages: Vec<v5::DmMessage>,
     #[prost(uint32, tag = "5")]
     unread_count: u32,
     #[prost(string, tag = "6")]
@@ -29,22 +29,26 @@ struct PublicDmStartResponse {
 
 #[allow(
     clippy::unwrap_used,
+    clippy::panic,
     reason = "test fixtures use assertions and shared helpers"
 )] // Fixture helper; matches phase1_handler_support.
 async fn start(s: &State, sid: &str, target: &str) -> PublicDmStartResponse {
-    let (pid, bytes) = Wire::new()
-        .call(
+    let frame = Wire::new()
+        .call_v5(
             s,
             sid,
-            PacketId::DmStart,
-            &DmStart {
-                target_user_id: target.into(),
-            }
-            .encode_to_vec(),
-            true,
+            v5::ClientFrame {
+                request_id: 1,
+                body: Some(v5::client_frame::Body::StartDm(v5::StartDm {
+                    target_user_id: target.into(),
+                })),
+            },
         )
         .await;
-    assert_eq!(pid, PacketId::DmStart);
+    let Some(v5::server_frame::Body::StartDmResult(result)) = frame.body else {
+        panic!("expected StartDmResult");
+    };
+    let bytes = result.encode_to_vec();
     let reply = PublicDmStartResponse::decode(bytes.as_slice()).unwrap();
     assert_eq!(
         reply.encode_to_vec(),
@@ -55,10 +59,10 @@ async fn start(s: &State, sid: &str, target: &str) -> PublicDmStartResponse {
 }
 
 #[test]
-fn legacy_dm_response_without_tag6_defaults_to_unresolved() {
+fn dm_result_without_tag6_defaults_to_unresolved() {
     // Existing tags 1 and 2 only: dm_id="dm", other_user_id="peer".
     let bytes = b"\x0a\x02dm\x12\x04peer";
-    let reply = DmStartResponse::decode(bytes.as_slice()).unwrap();
+    let reply = v5::StartDmResult::decode(bytes.as_slice()).unwrap();
     assert_eq!(reply.dm_id, "dm");
     assert_eq!(reply.other_user_id, "peer");
     let public = PublicDmStartResponse::decode(reply.encode_to_vec().as_slice()).unwrap();
@@ -74,7 +78,7 @@ fn dm_response_preserves_account_uuid_at_tag6() {
         ..Default::default()
     }
     .encode_to_vec();
-    let generated = DmStartResponse::decode(bytes.as_slice()).unwrap();
+    let generated = v5::StartDmResult::decode(bytes.as_slice()).unwrap();
     let roundtrip = PublicDmStartResponse::decode(generated.encode_to_vec().as_slice()).unwrap();
     assert_eq!(roundtrip.other_account_id, account);
 }
@@ -189,19 +193,18 @@ async fn blocked_registered_peer_forbids_response_and_dm_creation() {
     let sid = admit(&s, &caller).await;
     let (mut server, mut peer_stream) = tokio::io::duplex(4096);
     let mut seq = 0;
+    let mut outbound = vnox_gateway::net::outbound::SessionSink::new(&mut server, &mut seq);
+    outbound.set_request_id(17);
     let mut ctx = vnox_gateway::handler::Ctx {
-        outbound: &mut vnox_gateway::net::outbound::SessionSink::new(&mut server, &mut seq),
+        outbound: &mut outbound,
         state: &s,
     };
-    vnox_gateway::handler::dispatch(
+    vnox_gateway::handler::social::handle(
         &mut ctx,
         &sid,
-        PacketId::DmStart,
-        &DmStart {
+        v5::client_frame::Body::StartDm(v5::StartDm {
             target_user_id: peer.device_id,
-        }
-        .encode_to_vec(),
-        "127.0.0.1:9".parse().unwrap(),
+        }),
     )
     .await
     .unwrap();

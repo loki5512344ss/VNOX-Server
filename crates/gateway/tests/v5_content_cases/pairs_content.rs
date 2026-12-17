@@ -4,7 +4,6 @@ use crate::support::{
 };
 use vnox_gateway::{
     domain::channels::{self, ChannelKind},
-    proto::PacketId,
     proto::v5::{
         self, Capability, ForumOperation, MediaAction, WebhookDirection, WebhookProvider,
         client_frame::Body, server_frame::Body as Out,
@@ -259,10 +258,15 @@ async fn upload_attachment_pair_echoes_request_id() {
     assert!(!result.attachment_id.is_empty());
     let push = read(&mut peer).await;
     assert_eq!(push.request_id, 0);
-    let Some(Out::Legacy(legacy)) = push.body else {
-        panic!("expected legacy chat push");
+    let Some(Out::ChatMessageEvent(event)) = push.body else {
+        panic!("expected ChatMessageEvent push");
     };
-    assert_eq!(legacy.packet_id, PacketId::ChatMessage as u32);
+    let message = event.message.expect("chat message");
+    assert_eq!(
+        message.content,
+        format!("vnox-attachment:{}", result.attachment_id)
+    );
+    assert_eq!(message.sender_id, user_id());
     ping(&mut peer, 367).await;
     stop(task, peer).await;
     f.cleanup().await;

@@ -1,16 +1,13 @@
 use anyhow::Result;
-use prost::Message;
 
-use crate::{domain::session, net::state::State, proto::DmHistoryPayload};
+use crate::{domain::session, net::state::State, proto::v5};
 
 pub async fn handle_dm_history(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::GetDmHistory,
     state: &State,
 ) -> Result<()> {
-    let req = DmHistoryPayload::decode(payload)?;
-
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -29,15 +26,13 @@ pub async fn handle_dm_history(
         .get_dm_messages(&req.dm_id, limit, req.search_query.as_deref(), None)
         .await?;
 
-    let resp = DmHistoryPayload {
+    let resp = v5::GetDmHistoryResult {
         dm_id: req.dm_id,
         messages,
-        search_query: None,
-        limit: None,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::DmHistory(
-            (resp).clone(),
+        .send(crate::net::outbound::ServerMessage::GetDmHistoryResult(
+            resp,
         ))
         .await?;
     Ok(())

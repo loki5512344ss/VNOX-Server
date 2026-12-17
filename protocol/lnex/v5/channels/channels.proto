@@ -1,0 +1,113 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum ChannelKind {
+  CHANNEL_KIND_UNSPECIFIED = 0;
+  TEXT = 1;
+  VOICE = 2;
+  CATEGORY = 3;
+  FORUM = 4;
+}
+
+enum VoiceConnectionState {
+  VOICE_CONNECTION_STATE_UNSPECIFIED = 0;
+  VOICE_CONNECTION_STATE_DISCONNECTED = 1;
+}
+
+message MemberInfo {
+  string user_id = 1;
+  string nickname = 2;
+  bool in_voice = 3;
+  string account_id = 4;
+  string avatar_url = 5;
+}
+
+message ChannelState {
+  string channel_id = 1;
+  string channel_name = 2;
+  ChannelKind kind = 3;
+  repeated MemberInfo members = 4;
+  string voice_endpoint = 5;
+  optional string guild_id = 6;
+  optional string parent_id = 7;
+  int32 position = 8;
+}
+
+message ChannelListItem {
+  string channel_id = 1;
+  string channel_name = 2;
+  ChannelKind kind = 3;
+  optional string guild_id = 4;
+  optional string parent_id = 5;
+  int32 position = 6;
+}
+
+message JoinChannel { string channel_id = 1; }
+message JoinChannelResult { ChannelState channel = 1; }
+
+message LeaveChannel { string channel_id = 1; }
+message LeaveChannelResult {}
+
+message CreateChannel {
+  string channel_id = 1;
+  string channel_name = 2;
+  ChannelKind kind = 3;
+  optional string guild_id = 4;
+  optional string parent_id = 5;
+  int32 position = 6;
+}
+message CreateChannelResult { ChannelState channel = 1; }
+
+message DeleteChannel { string channel_id = 1; }
+message DeleteChannelResult {}
+
+message EditChannel {
+  string channel_id = 1;
+  string channel_name = 2;
+  optional string parent_id = 3;
+  optional int32 position = 4;
+}
+message EditChannelResult {}
+
+message ListChannels { optional string guild_id = 1; }
+message ListChannelsResult {
+  repeated ChannelListItem channels = 1;
+  optional string guild_id = 2;
+}
+
+message UserJoinEvent {
+  string channel_id = 1;
+  string user_id = 2;
+  string nickname = 3;
+  string account_id = 4;
+  string avatar_url = 5;
+}
+
+message UserLeaveEvent {
+  string channel_id = 1;
+  string user_id = 2;
+}
+
+message ChannelCreatedEvent {
+  string channel_id = 1;
+  string channel_name = 2;
+  ChannelKind kind = 3;
+  optional string guild_id = 4;
+  optional string parent_id = 5;
+  int32 position = 6;
+}
+
+message ChannelEditedEvent {
+  string channel_id = 1;
+  string channel_name = 2;
+  optional string parent_id = 3;
+  optional int32 position = 4;
+}
+
+message ChannelDeletedEvent { string channel_id = 1; }
+
+message VoiceStateEvent {
+  string user_id = 1;
+  string channel_id = 2;
+  VoiceConnectionState state = 3;
+}

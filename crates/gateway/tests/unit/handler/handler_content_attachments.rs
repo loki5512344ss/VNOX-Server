@@ -126,10 +126,10 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
     assert_eq!(announced.channel_id.as_deref(), Some("public"));
     let encoded = crate::net::outbound::encode(&announced.data, 0);
     let frame = v5::ServerFrame::decode(&encoded[4..])?;
-    let Some(server_frame::Body::Legacy(legacy)) = frame.body else {
-        anyhow::bail!("expected Legacy frame");
+    let Some(server_frame::Body::ChatMessageEvent(event)) = frame.body else {
+        anyhow::bail!("expected ChatMessageEvent");
     };
-    let message = crate::proto::ChatMessage::decode(legacy.payload.as_slice())?;
+    let message = event.message.expect("chat message body");
     assert_eq!(
         message.content,
         format!("vnox-attachment:{}", accepted.attachment_id)

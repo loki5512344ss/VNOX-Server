@@ -69,7 +69,7 @@ async fn removing_voice_role_revokes_existing_udp_membership() {
 
 #[tokio::test]
 async fn private_channel_notifications_target_members_and_acknowledge_editor() {
-    use crate::proto::{ChannelCreatePayload, ChannelDeletePayload, ChannelEditPayload};
+    use crate::proto::v5;
     let (state, owner_sid) = fixture().await;
     let guild = state
         .storage
@@ -85,26 +85,26 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
     let outsider = session::create(&state.sessions, "outsider".into(), "Outsider".into()).await;
     let mut events = state.broadcast.subscribe();
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    let creation = ChannelCreatePayload {
+    let creation = v5::CreateChannel {
         channel_id: "private-notification".into(),
         channel_name: "Private name".into(),
-        kind: "text".into(),
+        kind: v5::ChannelKind::Text as i32,
         guild_id: Some(guild.clone()),
         ..Default::default()
     };
-    crate::handler::channel::handle_channel_create(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, &to_payload(&creation), &state)
+    crate::handler::channel::handle_channel_create(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, creation.clone(), &state)
     .await
     .unwrap();
-    crate::handler::channel::handle_channel_edit(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, &to_payload(&ChannelEditPayload {
+    crate::handler::channel::handle_channel_edit(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, v5::EditChannel {
             channel_id: creation.channel_id.clone(),
             channel_name: "Renamed privately".into(),
             ..Default::default()
-        }), &state)
+        }, &state)
     .await
     .unwrap();
-    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, &to_payload(&ChannelDeletePayload {
+    crate::handler::channel::handle_channel_delete(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner_sid, v5::DeleteChannel {
             channel_id: creation.channel_id.clone(),
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     let mut notifications = Vec::new();
@@ -121,14 +121,25 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
     assert!(
         notifications.iter().any(
             |event| event.target_session_id.as_deref() == Some(&owner_sid)
-                && event_packet(&event.data).0 == PacketId::ChannelEdit
+                && matches!(
+                    event_body(&event.data),
+                    proto::v5::server_frame::Body::ChannelEditedEvent(_)
+                )
         )
     );
+    let created_event = ServerMessage::ChannelCreatedEvent(v5::ChannelCreatedEvent {
+        channel_id: creation.channel_id.clone(),
+        channel_name: creation.channel_name.clone(),
+        kind: creation.kind,
+        guild_id: creation.guild_id.clone(),
+        parent_id: creation.parent_id,
+        position: creation.position,
+    });
     assert!(
         super::super::may_deliver_metadata(
             &state,
             &member.session_id,
-            &crate::net::outbound::ServerMessage::ChannelCreate(creation.clone())
+            &created_event
         )
         .await
     );
@@ -141,7 +152,7 @@ async fn private_channel_notifications_target_members_and_acknowledge_editor() {
         !super::super::may_deliver_metadata(
             &state,
             &member.session_id,
-            &crate::net::outbound::ServerMessage::ChannelCreate(creation.clone())
+            &created_event
         )
         .await
     );

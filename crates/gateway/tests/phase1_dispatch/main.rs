@@ -2,7 +2,6 @@
 mod phase1_handler_support;
 use phase1_handler_support::*;
 use prost::Message;
-use vnox_gateway::proto::*;
 
 #[path = "../phase1_dispatch_cases/budgets.rs"]
 mod budgets;

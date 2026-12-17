@@ -2,16 +2,12 @@ use crate::support::{
     DEVICE, add_session, fixture, make_channel, ping, profile_proof, read, send, stop, user_id,
     write,
 };
-use prost::Message;
 use vnox_gateway::{
     domain::channels::{self, ChannelKind},
     net::outbound::{MessageSink, ServerMessage, SessionSink},
-    proto::{
-        JoinChannelPayload, PacketId,
-        v5::{
-            self, Capability, ForumOperation, MediaAction, client_frame::Body,
-            server_frame::Body as Out,
-        },
+    proto::v5::{
+        self, Capability, ForumOperation, MediaAction, client_frame::Body,
+        server_frame::Body as Out,
     },
 };
 
@@ -48,24 +44,20 @@ async fn voice_session_event_push_uses_zero_request_id() {
     let (voice_tx, mut voice_rx) = tokio::sync::broadcast::channel(8);
     f.state.voice_member_tx = Some(voice_tx);
     let (task, mut peer) = f.connect();
-    let join = JoinChannelPayload {
-        channel_id: "voice-room".into(),
-    };
     write(
         &mut peer,
         403,
-        Body::Legacy(v5::LegacyPacket {
-            packet_id: PacketId::JoinChannel as u32,
-            payload: join.encode_to_vec(),
+        Body::JoinChannel(v5::JoinChannel {
+            channel_id: "voice-room".into(),
         }),
     )
     .await;
     let state = read(&mut peer).await;
     assert_eq!(state.request_id, 403);
-    let Some(Out::Legacy(legacy)) = state.body else {
-        panic!("expected ChannelState");
+    let Some(Out::JoinChannelResult(result)) = state.body else {
+        panic!("expected JoinChannelResult");
     };
-    assert_eq!(legacy.packet_id, PacketId::ChannelState as u32);
+    assert_eq!(result.channel.unwrap().kind, v5::ChannelKind::Voice as i32);
     let push = read(&mut peer).await;
     assert_eq!(push.request_id, 0);
     let Some(Out::VoiceSessionEvent(event)) = push.body else {

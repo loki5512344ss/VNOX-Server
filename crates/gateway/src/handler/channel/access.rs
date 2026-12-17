@@ -15,8 +15,9 @@ pub use join::join;
 pub use leave::leave;
 
 use crate::{
+    handler::chat::wire,
     net::state::{BroadcastMsg, State},
-    proto::UserLeavePayload,
+    proto::v5,
 };
 
 pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) {
@@ -29,7 +30,7 @@ pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) 
                 return;
             }
         }
-        let p = UserLeavePayload {
+        let p = v5::UserLeaveEvent {
             channel_id: channel_id.into(),
             user_id: sess.user_id.clone(),
         };
@@ -37,7 +38,7 @@ pub async fn broadcast_leave(state: &State, channel_id: &str, session_id: &str) 
             channel_id: Some(channel_id.into()),
             exclude_session: Some(session_id.into()),
             target_session_id: None,
-            data: crate::net::outbound::ServerMessage::UserLeave((p).clone()),
+            data: crate::net::outbound::ServerMessage::UserLeaveEvent(p),
         });
     }
 }
@@ -80,16 +81,12 @@ pub async fn revoke_guild_access(state: &State, guild: &str, user: Option<&str>)
                     let _=tx.send(serde_json::json!({"type":"leave","session_id":sess.session_id,"channel_id":ch,"user_id":sess.user_id}).to_string());
                 }
                 state.media.revoke(state, &sess.session_id).await;
-                let event = crate::proto::VoiceState {
-                    user_id: sess.user_id.clone(),
-                    channel_id: ch.clone(),
-                    state: "disconnected".into(),
-                };
+                let event = wire::voice_state_event(&sess.user_id, &ch);
                 let _ = state.broadcast.send(BroadcastMsg {
                     channel_id: None,
                     exclude_session: None,
                     target_session_id: Some(sess.session_id.clone()),
-                    data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
+                    data: crate::net::outbound::ServerMessage::VoiceStateEvent(event),
                 });
             } else {
                 set_channel(state, &sess.session_id, None).await;
@@ -162,11 +159,9 @@ pub(super) async fn denied(
     outbound: &mut impl crate::net::outbound::MessageSink,
 ) -> anyhow::Result<()> {
     outbound
-        .send(crate::net::outbound::ServerMessage::Error(
-            crate::proto::ErrorPayload {
-                code: crate::proto::ErrorCode::PermissionDenied as u32,
-                message: "node administrator or guild MANAGE_CHANNELS permission required".into(),
-            },
+        .send(wire::error(
+            v5::ErrorCode::Forbidden,
+            "node administrator or guild MANAGE_CHANNELS permission required",
         ))
         .await
 }
@@ -197,16 +192,12 @@ pub async fn revoke_channel(state: &State, channel: &str) {
                 );
             }
             state.media.revoke(state, &session.session_id).await;
-            let event = crate::proto::VoiceState {
-                user_id: session.user_id,
-                channel_id: channel.into(),
-                state: "disconnected".into(),
-            };
+            let event = wire::voice_state_event(&session.user_id, channel);
             let _ = state.broadcast.send(BroadcastMsg {
                 channel_id: None,
                 exclude_session: None,
                 target_session_id: Some(session.session_id.clone()),
-                data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
+                data: crate::net::outbound::ServerMessage::VoiceStateEvent(event),
             });
         }
         broadcast_leave(state, channel, &session.session_id).await;
@@ -258,16 +249,12 @@ pub async fn recheck_voice_permissions(
             );
         }
         state.media.revoke(state, &session.session_id).await;
-        let event = crate::proto::VoiceState {
-            user_id: session.user_id,
-            channel_id: channel,
-            state: "disconnected".into(),
-        };
+        let event = wire::voice_state_event(&session.user_id, &channel);
         let _ = state.broadcast.send(BroadcastMsg {
             channel_id: None,
             exclude_session: None,
             target_session_id: Some(session.session_id.clone()),
-            data: crate::net::outbound::ServerMessage::VoiceState((event).clone()),
+            data: crate::net::outbound::ServerMessage::VoiceStateEvent(event),
         });
     }
     Ok(())

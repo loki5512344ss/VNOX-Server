@@ -1,41 +1,50 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::session,
-    net::state::{BroadcastMsg, State},
-    proto::{ReadReceiptBroadcastPayload, ReadReceiptPayload},
+    handler::chat::wire,
+    net::{
+        outbound::ServerMessage,
+        state::{BroadcastMsg, State},
+    },
+    proto::v5,
 };
 
 pub async fn handle_read_receipt(
-    _outbound: &mut impl crate::net::outbound::MessageSink,
+    outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: v5::UpdateReadReceipt,
     state: &State,
 ) -> Result<()> {
-    let req = ReadReceiptPayload::decode(payload)?;
-    let sess = match session::get(&state.sessions, session_id).await {
-        Some(s) => s,
-        None => return Ok(()),
+    let Some(sess) = session::get(&state.sessions, session_id).await else {
+        return outbound
+            .send(wire::error(v5::ErrorCode::AuthFailed, "session not found"))
+            .await;
     };
-
-    state
+    if let Err(error) = state
         .storage
         .update_read_receipt(&req.channel_id, &sess.user_id, &req.last_read_message_id)
-        .await?;
-
-    let broadcast_data = ReadReceiptBroadcastPayload {
+        .await
+    {
+        tracing::warn!(%error, "read receipt update failed");
+        return outbound
+            .send(wire::error(v5::ErrorCode::Internal, "internal error"))
+            .await;
+    }
+    let event = v5::ReadReceiptEvent {
         channel_id: req.channel_id.clone(),
-        user_id: sess.user_id.clone(),
+        user_id: sess.user_id,
         last_read_message_id: req.last_read_message_id,
     };
-
     let _ = state.broadcast.send(BroadcastMsg {
         channel_id: Some(req.channel_id),
         exclude_session: Some(session_id.into()),
         target_session_id: None,
-        data: crate::net::outbound::ServerMessage::ReadReceiptBroadcast((broadcast_data).clone()),
+        data: ServerMessage::ReadReceiptEvent(event),
     });
-
-    Ok(())
+    outbound
+        .send(ServerMessage::UpdateReadReceiptResult(
+            v5::UpdateReadReceiptResult {},
+        ))
+        .await
 }

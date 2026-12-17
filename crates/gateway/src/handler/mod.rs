@@ -2,6 +2,8 @@
 pub mod central;
 #[path = "channel/access.rs"]
 pub mod channel;
+#[path = "chat/mod.rs"]
+pub mod chat;
 #[path = "content/mod.rs"]
 pub mod content;
 #[path = "../dispatch/deliver.rs"]
@@ -24,6 +26,8 @@ pub mod guild;
 pub mod node_settings;
 #[path = "social/profile/profile.rs"]
 pub mod profile;
+#[path = "social/mod.rs"]
+pub mod social;
 
 pub use crate::net::outbound::run_session;
 pub use dispatch::dispatch;

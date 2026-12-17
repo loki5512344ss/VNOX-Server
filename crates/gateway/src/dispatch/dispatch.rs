@@ -2,12 +2,9 @@ use anyhow::Result;
 use prost::Message;
 use tracing::debug;
 
-use crate::proto::{
-    ChatMessagePayload, JoinChannelPayload, LeaveChannelPayload, PacketId, PingPayload,
-    PongPayload, ReactionPayload, v5::client_frame::Body,
-};
+use crate::proto::{PacketId, PingPayload, PongPayload, v5::client_frame::Body};
 
-use super::{Ctx, channel, content, direct_message, e2ee, friends, guild};
+use super::{Ctx, content, guild};
 
 pub fn handles_content_v5(body: &Body) -> bool {
     matches!(
@@ -153,7 +150,7 @@ pub async fn dispatch_v5<S: crate::net::outbound::MessageSink + Send>(
 
 pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
     ctx: &mut Ctx<'_, S>,
-    session_id: &str,
+    _session_id: &str,
     pid: PacketId,
     payload: &[u8],
     addr: std::net::SocketAddr,
@@ -166,107 +163,6 @@ pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
                     timestamp: ping.timestamp,
                 }))
                 .await?;
-        }
-        PacketId::JoinChannel => {
-            let m = JoinChannelPayload::decode(payload)?;
-            channel::join(ctx.outbound, session_id, &m.channel_id, ctx.state, addr).await?;
-        }
-        PacketId::LeaveChannel => {
-            let m = LeaveChannelPayload::decode(payload)?;
-            channel::leave(ctx.outbound, session_id, &m.channel_id, ctx.state).await?;
-        }
-        PacketId::ChannelCreate => {
-            channel::handle_channel_create(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelDelete => {
-            channel::handle_channel_delete(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelEdit => {
-            channel::handle_channel_edit(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChannelList => {
-            channel::handle_channel_list(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::ChatMessage => {
-            let m = ChatMessagePayload::decode(payload)?;
-            content::chat::handle(session_id, m, ctx.state).await?;
-        }
-        PacketId::DmStart => {
-            direct_message::handle_dm_start(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmMessage => {
-            direct_message::handle_dm_message(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmHistory => {
-            direct_message::handle_dm_history(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::DmReadAck => {
-            direct_message::handle_dm_read_ack(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
-        PacketId::PresenceUpdate => {
-            content::presence::handle_presence_update(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
-        PacketId::PresenceSync => {
-            content::presence::handle_presence_sync(ctx.outbound, session_id, ctx.state).await?;
-        }
-        PacketId::FriendRequest => {
-            friends::handle_friend_request(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendAccept => {
-            friends::handle_friend_accept(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendDecline => {
-            friends::handle_friend_decline(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendRemove => {
-            friends::handle_friend_remove(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::FriendList => {
-            friends::handle_friend_list(ctx.outbound, session_id, ctx.state).await?;
-        }
-        PacketId::BlockUser => {
-            friends::handle_block_user(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::UnblockUser => {
-            friends::handle_unblock_user(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::BlockList => {
-            friends::handle_block_list(ctx.outbound, session_id, ctx.state).await?;
-        }
-        PacketId::MessageReactionAdd => {
-            let m = ReactionPayload::decode(payload)?;
-            content::reaction::handle_reaction_add(session_id, m, ctx.state).await?;
-        }
-        PacketId::MessageReactionRemove => {
-            let m = ReactionPayload::decode(payload)?;
-            content::reaction::handle_reaction_remove(session_id, m, ctx.state).await?;
-        }
-        PacketId::MessageEdit => {
-            content::message_edit::handle_message_edit(session_id, payload, ctx.state).await?;
-        }
-        PacketId::MessageDelete => {
-            content::message_edit::handle_message_delete(session_id, payload, ctx.state).await?;
-        }
-        PacketId::TypingStart => {
-            content::handle_typing_start(session_id, payload, ctx.state).await?;
-        }
-        PacketId::ReadReceipt => {
-            content::handle_read_receipt(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmKeyExchange => {
-            e2ee::handle_e2ee_key_exchange(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmKeyExchangeAck => {
-            e2ee::handle_e2ee_key_exchange_ack(ctx.outbound, session_id, payload, ctx.state)
-                .await?;
-        }
-        PacketId::E2eeDmMessage => {
-            e2ee::handle_e2ee_dm_message(ctx.outbound, session_id, payload, ctx.state).await?;
-        }
-        PacketId::E2eeDmHistory => {
-            e2ee::handle_e2ee_dm_history(ctx.outbound, session_id, payload, ctx.state).await?;
         }
         other => debug!("{addr} unhandled {:?}", other),
     }
