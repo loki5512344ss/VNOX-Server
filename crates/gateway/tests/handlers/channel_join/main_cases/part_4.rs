@@ -211,7 +211,7 @@ async fn first_join_snapshot_and_live_join_broadcast_carry_distinct_member_avata
 use super::{BroadcastMsg, State, broadcast_leave, channels, join, session, set_channel};
 use crate::{
     net::{io, outbound::ServerMessage},
-    proto::{self, to_payload, v5},
+    proto::{self, v5},
 };
 fn event_body(message: &ServerMessage) -> v5::server_frame::Body {
     let encoded = crate::net::outbound::encode(message, 0);

@@ -1,0 +1,47 @@
+syntax = "proto3";
+package lnex.v5;
+
+// Authenticated signalling only; media uses DTLS/SRTP peer connections.
+enum MediaAction {
+  MEDIA_ACTION_UNSPECIFIED = 0;
+  MEDIA_ACTION_START = 1;
+  MEDIA_ACTION_STOP = 2;
+  MEDIA_ACTION_WATCH = 3;
+  MEDIA_ACTION_UNWATCH = 4;
+  MEDIA_ACTION_OFFER = 5;
+  MEDIA_ACTION_ANSWER = 6;
+  MEDIA_ACTION_ICE = 7;
+}
+
+message ControlMedia {
+  MediaAction action = 1;
+  string channel_id = 2;
+  string share_id = 3;
+  string target_session_id = 4;
+  string body = 5;
+  uint32 mline_index = 6;
+  bool application_audio = 7;
+  bool microphone = 8;
+}
+message ControlMediaResult {}
+
+message MediaEvent {
+  MediaAction action = 1;
+  string channel_id = 2;
+  string share_id = 3;
+  string target_session_id = 4;
+  string body = 5;
+  uint32 mline_index = 6;
+  bool application_audio = 7;
+  bool microphone = 8;
+  string sender_session_id = 9;
+  string publisher_user_id = 10;
+}
+
+// Fresh credentials delivered only over the authenticated encrypted control session.
+message VoiceSessionEvent {
+  bytes route_id = 1;
+  bytes c2s_key = 2;
+  bytes s2c_key = 3;
+  string channel_id = 4;
+}

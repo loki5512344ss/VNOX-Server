@@ -146,7 +146,7 @@ pub async fn join(
                     ))
                     .await;
             }
-            Some(crate::proto::VoiceSession {
+            Some(crate::proto::v5::VoiceSessionEvent {
                 route_id: route_id.to_vec(),
                 c2s_key: c2s_key.to_vec(),
                 s2c_key: s2c_key.to_vec(),
@@ -198,7 +198,7 @@ pub async fn join(
         .await?;
     if let Some(credentials) = credentials {
         outbound
-            .send(crate::net::outbound::ServerMessage::VoiceSession(
+            .send(crate::net::outbound::ServerMessage::VoiceSessionEvent(
                 credentials,
             ))
             .await?;

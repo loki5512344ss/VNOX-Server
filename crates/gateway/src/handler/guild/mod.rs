@@ -1,3 +1,6 @@
+#[path = "wire.rs"]
+mod wire;
+
 #[path = "roles/audit.rs"]
 mod audit;
 #[path = "crud.rs"]

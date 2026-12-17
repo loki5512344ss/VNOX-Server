@@ -7,20 +7,19 @@ use crate::{
     },
     handler::Ctx,
     net::state::{BroadcastMsg, State},
-    proto::{self, MediaControl, MediaEvent},
+    proto::v5::{ControlMedia as MediaControl, MediaAction, MediaEvent},
 };
 use anyhow::{Result, bail};
-use prost::Message;
 use std::collections::{HashMap, HashSet};
 use tokio::sync::Mutex;
 
-pub const START: u32 = 1;
-pub const STOP: u32 = 2;
-pub const WATCH: u32 = 3;
-pub const UNWATCH: u32 = 4;
-pub const OFFER: u32 = 5;
-pub const ANSWER: u32 = 6;
-pub const ICE: u32 = 7;
+pub const START: i32 = MediaAction::Start as i32;
+pub const STOP: i32 = MediaAction::Stop as i32;
+pub const WATCH: i32 = MediaAction::Watch as i32;
+pub const UNWATCH: i32 = MediaAction::Unwatch as i32;
+pub const OFFER: i32 = MediaAction::Offer as i32;
+pub const ANSWER: i32 = MediaAction::Answer as i32;
+pub const ICE: i32 = MediaAction::Ice as i32;
 const MAX_VIEWERS: usize = 4;
 const MAX_SHARES: usize = 128;
 
@@ -61,7 +60,7 @@ struct Route {
 }
 
 impl Share {
-    fn event(&self, action: u32, id: &str, sender: &str) -> MediaEvent {
+    fn event(&self, action: i32, id: &str, sender: &str) -> MediaEvent {
         MediaEvent {
             action,
             channel_id: self.channel.clone(),

@@ -1,7 +1,7 @@
 #[tokio::test]
 async fn removing_voice_role_revokes_existing_udp_membership() {
     use crate::domain::permissions::Permissions;
-    use crate::proto::RoleAssignPayload;
+    use crate::proto::v5::UnassignRole;
     let (mut state, sid) = fixture().await;
     let guild = state
         .storage
@@ -43,11 +43,11 @@ async fn removing_voice_role_revokes_existing_udp_membership() {
     let (tx, mut rx) = tokio::sync::broadcast::channel(8);
     state.voice_member_tx = Some(tx);
     let (mut stream, _peer) = tokio::io::duplex(65536);
-    crate::handler::guild::handle_role_unassign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner.session_id, &to_payload(&RoleAssignPayload {
+    crate::handler::guild::handle_role_unassign(&mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0), &owner.session_id, UnassignRole {
             guild_id: guild,
             user_id: "visitor".into(),
             role_id: role,
-        }), &state)
+        }, &state)
     .await
     .unwrap();
     assert!(

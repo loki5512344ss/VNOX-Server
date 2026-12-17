@@ -1,41 +1,86 @@
 use super::{
-    ANSWER, ChannelKind, Ctx, ICE, MediaControl, MediaEvent, Message, OFFER, Permissions, Result,
-    Route, START, STOP, SignalBudget, State, UNWATCH, WATCH, bail, channels, proto, send, session,
-    validate,
+    ANSWER, ChannelKind, Ctx, ICE, MediaControl, MediaEvent, OFFER, Permissions, Result, Route,
+    START, STOP, SignalBudget, State, UNWATCH, WATCH, channels, send, session, validate,
 };
+use crate::proto::v5;
+use prost::Message;
+
+pub(super) struct Rejection {
+    code: v5::ErrorCode,
+    message: String,
+}
+
+impl Rejection {
+    fn new(code: v5::ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<anyhow::Error> for Rejection {
+    fn from(error: anyhow::Error) -> Self {
+        Self::new(v5::ErrorCode::Forbidden, error.to_string())
+    }
+}
+
+fn forbidden(message: &str) -> Rejection {
+    Rejection::new(v5::ErrorCode::Forbidden, message)
+}
 
 /// Invoked only by authenticated LNEx dispatch, never by an HTTP endpoint.
 pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     sender: &str,
-    payload: &[u8],
+    request: v5::ControlMedia,
 ) -> Result<()> {
-    let outcome = authorize_and_apply(ctx.state, sender, payload).await;
+    if request.encoded_len() > 67_000 {
+        return ctx
+            .outbound
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::PayloadTooLarge as i32,
+                message: "media: media control too large".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
+            .await;
+    }
+    let outcome = authorize_and_apply(ctx.state, sender, &request).await;
     match outcome {
         Ok(routes) => {
             send(ctx.state, routes);
-            Ok(())
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::ControlMediaResult(
+                    v5::ControlMediaResult {},
+                ))
+                .await
         }
         Err(error) => {
             ctx.outbound
-                .send(crate::net::outbound::ServerMessage::Error(proto::Error {
-                    code: proto::ErrorCode::PermissionDenied as u32,
-                    message: format!("media: {error}"),
+                .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                    code: error.code as i32,
+                    message: format!("media: {}", error.message)
+                        .chars()
+                        .take(256)
+                        .collect(),
+                    retry_after_ms: 0,
+                    protocol_min: 0,
+                    protocol_max: 0,
                 }))
                 .await
         }
     }
 }
+
 pub(super) async fn authorize_and_apply(
     state: &State,
     sender: &str,
-    payload: &[u8],
-) -> Result<Vec<Route>> {
-    if payload.len() > 67_000 {
-        bail!("media control too large");
-    }
-    let req = MediaControl::decode(payload)?;
-    validate(&req)?;
+    req: &MediaControl,
+) -> std::result::Result<Vec<Route>, Rejection> {
+    validate(req)
+        .map_err(|error| Rejection::new(v5::ErrorCode::InvalidRequest, error.to_string()))?;
     {
         let mut rates = state.media.rates.lock().await;
         let budget = rates.entry(sender.into()).or_insert(SignalBudget {
@@ -43,7 +88,10 @@ pub(super) async fn authorize_and_apply(
             tokens: 64.0,
         });
         if !budget.consume() {
-            bail!("media control rate exceeded");
+            return Err(Rejection::new(
+                v5::ErrorCode::RateLimited,
+                "media control rate exceeded",
+            ));
         }
     }
     // Shared authorization lease covers fresh guild/channel checks and mutation.
@@ -51,12 +99,12 @@ pub(super) async fn authorize_and_apply(
     let _access = state.access.read().await;
     let session = session::get(&state.sessions, sender)
         .await
-        .ok_or_else(|| anyhow::anyhow!("session expired"))?;
+        .ok_or_else(|| forbidden("session expired"))?;
     let channel = channels::get_channel(&state.channels, &req.channel_id)
         .await
-        .ok_or_else(|| anyhow::anyhow!("voice channel unavailable"))?;
+        .ok_or_else(|| forbidden("voice channel unavailable"))?;
     if channel.kind != ChannelKind::Voice || !channel.members.contains(sender) {
-        bail!("voice membership required");
+        return Err(forbidden("voice membership required"));
     }
     if let Some(guild) = channel.guild_id.as_deref() {
         if !state
@@ -66,7 +114,7 @@ pub(super) async fn authorize_and_apply(
             .iter()
             .any(|item| item.id == guild)
         {
-            bail!("guild membership required");
+            return Err(forbidden("guild membership required"));
         }
         if req.action == START {
             let owner = state
@@ -79,7 +127,7 @@ pub(super) async fn authorize_and_apply(
                 .get_user_role_perms(guild, &session.user_id)
                 .await?;
             if !owner && !Permissions::from_role_perms(&perms).has(Permissions::VOICE_SPEAK) {
-                bail!("VOICE_SPEAK permission required");
+                return Err(forbidden("VOICE_SPEAK permission required"));
             }
         }
     }
@@ -88,14 +136,15 @@ pub(super) async fn authorize_and_apply(
     let channels = state.channels.read().await;
     let channel = channels
         .get(&req.channel_id)
-        .ok_or_else(|| anyhow::anyhow!("voice channel unavailable"))?;
+        .ok_or_else(|| forbidden("voice channel unavailable"))?;
     if !channel.members.contains(sender) {
-        bail!("voice membership revoked");
+        return Err(forbidden("voice membership revoked"));
     }
-    state
+    let routes = state
         .media
-        .apply(sender, &session.user_id, &req, &channel.members)
-        .await
+        .apply(sender, &session.user_id, req, &channel.members)
+        .await?;
+    Ok(routes)
 }
 
 /// Delivery-time membership check prevents queued SDP/ICE escaping after a leave.

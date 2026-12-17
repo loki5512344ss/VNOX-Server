@@ -56,42 +56,40 @@ fn rate_limit_and_content_boundaries() {
 
 #[tokio::test]
 async fn lnex_management_rejects_stranger_and_creates_only_for_owner() {
-    use crate::proto::{PacketId, WebhookRequest, to_payload};
+    use crate::proto::v5::{self, CreateWebhook, WebhookDirection, WebhookProvider};
     let (s, _, _) = fixture().await;
-    let req = WebhookRequest {
-        id: String::new(),
+    let req = CreateWebhook {
         channel_id: "target".into(),
         name: "builds".into(),
-        direction: "incoming".into(),
-        provider: "generic".into(),
+        direction: WebhookDirection::Incoming as i32,
+        provider: WebhookProvider::Generic as i32,
         endpoint: String::new(),
-        request_id: "request-123".into(),
     };
-    for (user, expected) in [
-        ("stranger", PacketId::WebhookErrorResult),
-        ("owner", PacketId::WebhookResult),
-    ] {
+    for (user, allow) in [("stranger", false), ("owner", true)] {
         let session = session::create(&s.sessions, user.into(), user.into()).await;
         let (mut stream, mut peer) = tokio::io::duplex(65536);
         let mut seq = 0;
+        let mut sink = crate::net::outbound::SessionSink::new(&mut stream, &mut seq);
+        sink.set_request_id(17);
         let mut ctx = crate::handler::Ctx {
-            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
+            outbound: &mut sink,
             state: &s,
         };
         management::handle(
             &mut ctx,
             &session.session_id,
-            PacketId::WebhookCreate,
-            &to_payload(&req),
+            management::Request::Create(req.clone()),
         )
         .await
         .unwrap();
-        let (header, _) = crate::net::io::read_packet(&mut peer).await.unwrap();
-        assert_eq!(header.packet_id, expected as u16);
-        assert_eq!(
-            header.flags, 0,
-            "TLS protects the stream; frames carry no flags"
-        );
+        let frame = crate::net::io::read_server_frame(&mut peer).await.unwrap();
+        assert_eq!(frame.request_id, 17);
+        if allow {
+            assert!(matches!(frame.body, Some(v5::server_frame::Body::CreateWebhookResult(_))));
+        } else {
+            let Some(v5::server_frame::Body::Error(error)) = frame.body else { panic!("expected Error"); };
+            assert_eq!(v5::codes::error_code_or_internal(error.code), v5::ErrorCode::Forbidden);
+        }
     }
     let hooks = s.storage.hooks("target").await.unwrap();
     assert_eq!(hooks.len(), 2);

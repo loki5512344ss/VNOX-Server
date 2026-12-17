@@ -1,10 +1,9 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
-    proto::{RoleCreatePayload, RoleDeletePayload},
+    proto::v5::{CreateRole, CreateRoleResult, DeleteRole, DeleteRoleResult},
 };
 
 use super::send_err;
@@ -12,10 +11,9 @@ use super::send_err;
 pub async fn handle_role_create(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: CreateRole,
     state: &State,
 ) -> Result<()> {
-    let req = RoleCreatePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -40,7 +38,7 @@ pub async fn handle_role_create(
     }
 
     let color = req.color.as_deref().unwrap_or("#ffffff");
-    let permissions = req.permissions.unwrap_or(0);
+    let permissions = super::wire::permission_bits(&req.permissions);
     if req.name.trim().is_empty()
         || req.name.chars().count() > 64
         || req.name.chars().any(char::is_control)
@@ -73,13 +71,13 @@ pub async fn handle_role_create(
         .await?;
     drop(access);
     outbound
-        .send(crate::net::outbound::ServerMessage::RoleCreate(
-            RoleCreatePayload {
-                guild_id: req.guild_id.clone(),
-                name: req.name.clone(),
-                color: req.color.clone(),
-                permissions: req.permissions,
+        .send(crate::net::outbound::ServerMessage::CreateRoleResult(
+            CreateRoleResult {
                 id: role_id,
+                guild_id: req.guild_id,
+                name: req.name,
+                color: req.color,
+                permissions: req.permissions,
             },
         ))
         .await?;
@@ -89,10 +87,9 @@ pub async fn handle_role_create(
 pub async fn handle_role_delete(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: DeleteRole,
     state: &State,
 ) -> Result<()> {
-    let req = RoleDeletePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -151,10 +148,10 @@ pub async fn handle_role_delete(
         .await?;
     drop(access);
     outbound
-        .send(crate::net::outbound::ServerMessage::RoleDelete(
-            RoleDeletePayload {
-                guild_id: req.guild_id.clone(),
-                role_id: req.role_id.clone(),
+        .send(crate::net::outbound::ServerMessage::DeleteRoleResult(
+            DeleteRoleResult {
+                guild_id: req.guild_id,
+                role_id: req.role_id,
             },
         ))
         .await?;

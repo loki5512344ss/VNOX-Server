@@ -1,0 +1,70 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum ForumOperation {
+  FORUM_OPERATION_UNSPECIFIED = 0;
+  FORUM_OPERATION_LIST = 1;
+  FORUM_OPERATION_CREATE = 2;
+  FORUM_OPERATION_OPEN = 3;
+  FORUM_OPERATION_REPLY = 4;
+}
+
+message ForumAuthor {
+  string user_id = 1;
+  string account_id = 2;
+  string nickname = 3;
+  string avatar_url = 4;
+  bool in_voice = 5;
+}
+
+message ForumMessage {
+  string message_id = 1;
+  string channel_id = 2;
+  string sender_id = 3;
+  string content = 4;
+  int64 timestamp = 5;
+  bool edited = 6;
+  optional string reply_to = 7;
+}
+
+message ForumTopic {
+  string topic_id = 1;
+  string channel_id = 2;
+  string title = 3;
+  ForumAuthor author = 4;
+  int64 created_at = 5;
+  int64 updated_at = 6;
+  uint32 reply_count = 7;
+}
+
+message ForumPost {
+  ForumMessage message = 1;
+  ForumAuthor author = 2;
+  string topic_id = 3;
+  uint64 ordinal = 4;
+}
+
+message ManageForum {
+  ForumOperation operation = 1;
+  string channel_id = 2;
+  string topic_id = 3;
+  string title = 4;
+  string content = 5;
+  uint32 offset = 6;
+  uint32 limit = 7;
+  string message_id = 8;
+}
+message ManageForumResult {
+  ForumOperation operation = 1;
+  string channel_id = 2;
+  string topic_id = 3;
+  repeated ForumTopic topics = 4;
+  repeated ForumPost posts = 5;
+  bool has_more = 6;
+}
+
+message ForumChangedEvent {
+  string channel_id = 1;
+  ForumTopic topic = 2;
+  ForumPost post = 3;
+}

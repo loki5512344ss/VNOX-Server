@@ -1,14 +1,47 @@
 use crate::{
     handler::Ctx,
     net::state::BroadcastMsg,
-    proto::{self, PacketId},
+    proto::v5::{
+        self, ErrorCode, FetchAttachment, FetchAttachmentResult, UploadAttachment,
+        UploadAttachmentResult,
+    },
 };
 use anyhow::{Result, bail};
 use image::{AnimationDecoder, ImageDecoder};
-use prost::Message;
 use std::io::Cursor;
 
 const MAX_BYTES: usize = 3 * 1024 * 1024;
+
+pub enum Request {
+    Upload(UploadAttachment),
+    Fetch(FetchAttachment),
+}
+
+struct ApiError {
+    code: ErrorCode,
+    message: String,
+}
+
+impl ApiError {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::new(ErrorCode::Internal, error.to_string())
+    }
+}
+
+impl From<tokio::task::JoinError> for ApiError {
+    fn from(error: tokio::task::JoinError) -> Self {
+        Self::new(ErrorCode::Internal, error.to_string())
+    }
+}
 
 fn validate(data: &[u8]) -> Result<&'static str> {
     if data.is_empty() || data.len() > MAX_BYTES {
@@ -56,41 +89,51 @@ fn validate(data: &[u8]) -> Result<&'static str> {
 pub async fn handle<S: crate::net::outbound::MessageSink>(
     ctx: &mut Ctx<'_, S>,
     session_id: &str,
-    pid: PacketId,
-    payload: &[u8],
+    request: Request,
 ) -> Result<()> {
-    let (request_id, channel_id, data, attachment_id) = if pid == PacketId::AttachmentUpload {
-        let p = proto::AttachmentUpload::decode(payload)?;
-        (p.request_id, p.channel_id, Some(p.data), String::new())
-    } else {
-        let p = proto::AttachmentFetch::decode(payload)?;
-        (p.request_id, p.channel_id, None, p.attachment_id)
-    };
-    let mut response = proto::AttachmentResult {
-        request_id,
-        channel_id: channel_id.clone(),
-        attachment_id,
-        ..Default::default()
-    };
-    let result: Result<()> = async {
-        if response.request_id.len() > 128
-            || channel_id.len() > 128
-            || response.attachment_id.len() > 128
-        {
-            bail!("invalid attachment request");
-        }
+    let outcome: std::result::Result<ServerResult, ApiError> = async {
+        let (channel_id, data, attachment_id) = match request {
+            Request::Upload(request) => {
+                if request.channel_id.is_empty() || request.channel_id.len() > 128 {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidRequest,
+                        "invalid attachment request",
+                    ));
+                }
+                (request.channel_id, Some(request.data), String::new())
+            }
+            Request::Fetch(request) => {
+                if request.channel_id.is_empty()
+                    || request.channel_id.len() > 128
+                    || request.attachment_id.is_empty()
+                    || request.attachment_id.len() > 128
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidRequest,
+                        "invalid attachment request",
+                    ));
+                }
+                (request.channel_id, None, request.attachment_id)
+            }
+        };
         let _access = ctx.state.access.read().await;
         let session = crate::domain::session::get(&ctx.state.sessions, session_id)
             .await
-            .ok_or_else(|| anyhow::anyhow!("session expired"))?;
+            .ok_or_else(|| ApiError::new(ErrorCode::AuthFailed, "session expired"))?;
         if session.channel_id.as_deref() != Some(channel_id.as_str()) {
-            bail!("join this channel before accessing attachments");
+            return Err(ApiError::new(
+                ErrorCode::Forbidden,
+                "join this channel before accessing attachments",
+            ));
         }
         let channel = crate::domain::channels::get_channel(&ctx.state.channels, &channel_id)
             .await
-            .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "channel not found"))?;
         if channel.kind != crate::domain::channels::ChannelKind::Text {
-            bail!("image attachments require a text channel");
+            return Err(ApiError::new(
+                ErrorCode::Forbidden,
+                "image attachments require a text channel",
+            ));
         }
         if let Some(guild_id) = &channel.guild_id {
             if !ctx
@@ -101,7 +144,10 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 .iter()
                 .any(|guild| &guild.id == guild_id)
             {
-                bail!("guild membership required");
+                return Err(ApiError::new(
+                    ErrorCode::Forbidden,
+                    "guild membership required",
+                ));
             }
             if data.is_some() {
                 let owner = ctx
@@ -118,7 +164,10 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 let permissions = crate::domain::permissions::Permissions::from_role_perms(&roles);
                 if !owner && !permissions.has(crate::domain::permissions::Permissions::MESSAGE_SEND)
                 {
-                    bail!("MESSAGE_SEND permission required");
+                    return Err(ApiError::new(
+                        ErrorCode::Forbidden,
+                        "MESSAGE_SEND permission required",
+                    ));
                 }
             }
         }
@@ -130,23 +179,33 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 .try_consume_attachment_fetch(session_id)
         };
         if !allowed {
-            bail!("image request rate limit reached");
+            return Err(ApiError::new(
+                ErrorCode::RateLimited,
+                "image request rate limit reached",
+            ));
         }
         if let Some(data) = data {
             if data.len() > MAX_BYTES {
-                bail!("image exceeds 3 MiB");
+                return Err(ApiError::new(
+                    ErrorCode::PayloadTooLarge,
+                    "image exceeds 3 MiB",
+                ));
             }
             static VALIDATIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-            let _permit = VALIDATIONS
-                .try_acquire()
-                .map_err(|_| anyhow::anyhow!("image validation is busy; try again"))?;
+            let _permit = VALIDATIONS.try_acquire().map_err(|_| {
+                ApiError::new(
+                    ErrorCode::Unavailable,
+                    "image validation is busy; try again",
+                )
+            })?;
             let (data, mime) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let mime = validate(&data)?;
                 Ok((data, mime))
             })
-            .await??;
+            .await?
+            .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
             let id = uuid::Uuid::new_v4().to_string();
-            let msg = proto::ChatMessage {
+            let msg = crate::proto::ChatMessage {
                 message_id: uuid::Uuid::new_v4().to_string(),
                 channel_id: channel_id.clone(),
                 sender_id: session.user_id,
@@ -161,7 +220,10 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 .save_attachment_message(&msg, &id, mime, &data)
                 .await?
             {
-                bail!("could not save image message");
+                return Err(ApiError::new(
+                    ErrorCode::Internal,
+                    "could not save image message",
+                ));
             }
             let _ = ctx.state.broadcast.send(BroadcastMsg {
                 channel_id: Some(channel_id.clone()),
@@ -169,35 +231,62 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
                 target_session_id: None,
                 data: crate::handler::chat::wire::chat_event(&msg),
             });
-            response.attachment_id = id;
-            response.mime = mime.into();
+            Ok(ServerResult::Upload(UploadAttachmentResult {
+                channel_id,
+                attachment_id: id,
+                mime: mime.into(),
+            }))
         } else {
             let (mime, data) = ctx
                 .state
                 .storage
-                .get_attachment(&response.attachment_id, &channel_id)
+                .get_attachment(&attachment_id, &channel_id)
                 .await?
-                .ok_or_else(|| anyhow::anyhow!("image not found"))?;
-            response.mime = mime;
-            response.data = data;
+                .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "image not found"))?;
+            Ok(ServerResult::Fetch(FetchAttachmentResult {
+                channel_id,
+                attachment_id,
+                mime,
+                data,
+            }))
         }
-        Ok(())
     }
     .await;
-    if let Err(error) = result {
-        tracing::debug!(%error, "attachment request rejected");
-        response.error = error.to_string().chars().take(256).collect();
+    match outcome {
+        Ok(ServerResult::Upload(result)) => {
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::UploadAttachmentResult(
+                    result,
+                ))
+                .await
+        }
+        Ok(ServerResult::Fetch(result)) => {
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::FetchAttachmentResult(
+                    result,
+                ))
+                .await
+        }
+        Err(error) => {
+            tracing::debug!(%error.message, "attachment request rejected");
+            ctx.outbound
+                .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                    code: error.code as i32,
+                    message: error.message.chars().take(256).collect(),
+                    retry_after_ms: 0,
+                    protocol_min: 0,
+                    protocol_max: 0,
+                }))
+                .await
+        }
     }
-    response.request_id = response.request_id.chars().take(128).collect();
-    response.channel_id = response.channel_id.chars().take(128).collect();
-    response.attachment_id = response.attachment_id.chars().take(128).collect();
-    ctx.outbound
-        .send(crate::net::outbound::ServerMessage::AttachmentResult(
-            response,
-        ))
-        .await?;
-    Ok(())
 }
+
+enum ServerResult {
+    Upload(UploadAttachmentResult),
+    Fetch(FetchAttachmentResult),
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/handler/handler_content_attachments.rs"]
 mod tests;

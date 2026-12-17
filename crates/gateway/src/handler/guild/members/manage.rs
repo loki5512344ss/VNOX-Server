@@ -1,10 +1,12 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
-    proto::{GuildMemberJoinPayload, GuildMemberKickPayload, GuildMemberLeavePayload},
+    proto::v5::{
+        JoinGuild, JoinGuildResult, KickGuildMember, KickGuildMemberResult, LeaveGuild,
+        LeaveGuildResult, UserRoleUpdatedEvent,
+    },
 };
 
 use super::send_err;
@@ -12,11 +14,10 @@ use super::send_err;
 pub async fn handle_guild_member_join(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: JoinGuild,
     state: &State,
 ) -> Result<()> {
     let guard = state.access.write().await;
-    let req = GuildMemberJoinPayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -54,18 +55,18 @@ pub async fn handle_guild_member_join(
 
     drop(guard);
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildMemberJoin(
-            crate::proto::GuildMemberJoinPayload {
+        .send(crate::net::outbound::ServerMessage::JoinGuildResult(
+            JoinGuildResult {
                 guild_id: req.guild_id.clone(),
             },
         ))
         .await?;
 
     outbound
-        .send(crate::net::outbound::ServerMessage::UserRoleUpdate(
-            crate::proto::UserRoleUpdatePayload {
+        .send(crate::net::outbound::ServerMessage::UserRoleUpdatedEvent(
+            UserRoleUpdatedEvent {
                 user_id: sess.user_id.clone(),
-                guild_id: req.guild_id.clone(),
+                guild_id: req.guild_id,
                 color,
             },
         ))
@@ -76,11 +77,10 @@ pub async fn handle_guild_member_join(
 pub async fn handle_guild_member_leave(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: LeaveGuild,
     state: &State,
 ) -> Result<()> {
     let guard = state.access.write().await;
-    let req = GuildMemberLeavePayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -112,9 +112,9 @@ pub async fn handle_guild_member_leave(
     crate::handler::channel::revoke_guild_access(state, &req.guild_id, Some(&target)).await;
     drop(guard);
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildMemberLeave(
-            GuildMemberLeavePayload {
-                guild_id: req.guild_id.clone(),
+        .send(crate::net::outbound::ServerMessage::LeaveGuildResult(
+            LeaveGuildResult {
+                guild_id: req.guild_id,
                 user_id: target,
             },
         ))
@@ -125,11 +125,10 @@ pub async fn handle_guild_member_leave(
 pub async fn handle_guild_member_kick(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: KickGuildMember,
     state: &State,
 ) -> Result<()> {
     let guard = state.access.write().await;
-    let req = GuildMemberKickPayload::decode(payload)?;
     let sess = session::get(&state.sessions, session_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("session not found"))?;
@@ -185,10 +184,10 @@ pub async fn handle_guild_member_kick(
         .await?;
     drop(guard);
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildMemberKick(
-            GuildMemberKickPayload {
-                guild_id: req.guild_id.clone(),
-                user_id: req.user_id.clone(),
+        .send(crate::net::outbound::ServerMessage::KickGuildMemberResult(
+            KickGuildMemberResult {
+                guild_id: req.guild_id,
+                user_id: req.user_id,
             },
         ))
         .await?;

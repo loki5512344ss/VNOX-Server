@@ -19,6 +19,16 @@ import "lnex/v5/social/friends.proto";
 import "lnex/v5/social/presence.proto";
 
 // imports: content group
+import "lnex/v5/guilds/guilds.proto";
+import "lnex/v5/guilds/roles.proto";
+import "lnex/v5/guilds/invites.proto";
+import "lnex/v5/guilds/audit.proto";
+import "lnex/v5/content/webhooks.proto";
+import "lnex/v5/content/media.proto";
+import "lnex/v5/content/attachments.proto";
+import "lnex/v5/content/settings.proto";
+import "lnex/v5/forums/forums.proto";
+import "lnex/v5/control/disconnect.proto";
 
 message Ping { int64 timestamp = 1; }
 message Pong { int64 timestamp = 1; }
@@ -84,6 +94,33 @@ message ClientFrame {
     SyncPresence sync_presence = 117;
 
     // client bodies: content group (tags 200-299)
+    CreateGuild create_guild = 200;
+    DeleteGuild delete_guild = 201;
+    ListGuilds list_guilds = 202;
+    JoinGuild join_guild = 203;
+    LeaveGuild leave_guild = 204;
+    KickGuildMember kick_guild_member = 205;
+    CreateRole create_role = 206;
+    DeleteRole delete_role = 207;
+    AssignRole assign_role = 208;
+    UnassignRole unassign_role = 209;
+    ListGuildRoles list_guild_roles = 210;
+    CreateInvite create_invite = 211;
+    AcceptInvite accept_invite = 212;
+    DeleteInvite delete_invite = 213;
+    GetGuildAuditLog get_guild_audit_log = 214;
+    ListGuildMembers list_guild_members = 215;
+    CreateWebhook create_webhook = 216;
+    ListWebhooks list_webhooks = 217;
+    RotateWebhook rotate_webhook = 218;
+    RevokeWebhook revoke_webhook = 219;
+    ControlMedia control_media = 220;
+    UpdateProfile update_profile = 221;
+    UpdateNodeSettings update_node_settings = 222;
+    ManageForum manage_forum = 223;
+    UploadAttachment upload_attachment = 224;
+    FetchAttachment fetch_attachment = 225;
+    Disconnect disconnect = 226;
 
     LegacyPacket legacy = 15;
   }
@@ -167,6 +204,39 @@ message ServerFrame {
     PresenceEvent presence_event = 123;
 
     // server bodies: content group (tags 200-299)
+    CreateGuildResult create_guild_result = 200;
+    DeleteGuildResult delete_guild_result = 201;
+    ListGuildsResult list_guilds_result = 202;
+    JoinGuildResult join_guild_result = 203;
+    LeaveGuildResult leave_guild_result = 204;
+    KickGuildMemberResult kick_guild_member_result = 205;
+    CreateRoleResult create_role_result = 206;
+    DeleteRoleResult delete_role_result = 207;
+    AssignRoleResult assign_role_result = 208;
+    UnassignRoleResult unassign_role_result = 209;
+    ListGuildRolesResult list_guild_roles_result = 210;
+    CreateInviteResult create_invite_result = 211;
+    AcceptInviteResult accept_invite_result = 212;
+    DeleteInviteResult delete_invite_result = 213;
+    GetGuildAuditLogResult get_guild_audit_log_result = 214;
+    ListGuildMembersResult list_guild_members_result = 215;
+    CreateWebhookResult create_webhook_result = 216;
+    ListWebhooksResult list_webhooks_result = 217;
+    RotateWebhookResult rotate_webhook_result = 218;
+    RevokeWebhookResult revoke_webhook_result = 219;
+    ControlMediaResult control_media_result = 220;
+    UpdateProfileResult update_profile_result = 221;
+    UpdateNodeSettingsResult update_node_settings_result = 222;
+    ManageForumResult manage_forum_result = 223;
+    UploadAttachmentResult upload_attachment_result = 224;
+    FetchAttachmentResult fetch_attachment_result = 225;
+    Disconnect disconnect = 226;
+    UserRoleUpdatedEvent user_role_updated_event = 227;
+    VoiceSessionEvent voice_session_event = 228;
+    MediaEvent media_event = 229;
+    ProfileUpdatedEvent profile_updated_event = 230;
+    NodeSettingsUpdatedEvent node_settings_updated_event = 231;
+    ForumChangedEvent forum_changed_event = 232;
 
     LegacyPacket legacy = 15;
   }

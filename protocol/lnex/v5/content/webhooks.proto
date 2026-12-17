@@ -1,0 +1,50 @@
+syntax = "proto3";
+package lnex.v5;
+
+enum WebhookDirection {
+  WEBHOOK_DIRECTION_UNSPECIFIED = 0;
+  WEBHOOK_DIRECTION_INCOMING = 1;
+  WEBHOOK_DIRECTION_OUTGOING = 2;
+}
+
+enum WebhookProvider {
+  WEBHOOK_PROVIDER_UNSPECIFIED = 0;
+  WEBHOOK_PROVIDER_GENERIC = 1;
+  WEBHOOK_PROVIDER_GITHUB = 2;
+}
+
+message WebhookInfo {
+  string id = 1;
+  string channel_id = 2;
+  string name = 3;
+  WebhookDirection direction = 4;
+  WebhookProvider provider = 5;
+  string endpoint = 6;
+  int64 created_at = 7;
+  bool revoked = 8;
+  string suspended_reason = 9;
+}
+
+message CreateWebhook {
+  string channel_id = 1;
+  string name = 2;
+  WebhookDirection direction = 3;
+  WebhookProvider provider = 4;
+  string endpoint = 5;
+}
+message CreateWebhookResult {
+  WebhookInfo hook = 1;
+  string secret = 2;
+}
+
+message ListWebhooks { string channel_id = 1; }
+message ListWebhooksResult { repeated WebhookInfo hooks = 1; }
+
+message RotateWebhook { string id = 1; }
+message RotateWebhookResult {
+  WebhookInfo hook = 1;
+  string secret = 2;
+}
+
+message RevokeWebhook { string id = 1; }
+message RevokeWebhookResult { WebhookInfo hook = 1; }

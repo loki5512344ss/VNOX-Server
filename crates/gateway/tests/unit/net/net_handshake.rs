@@ -187,7 +187,7 @@ async fn node_admin_session_capability_uses_verified_central_account_on_each_dev
             let admitted = task.await.unwrap();
             assert_eq!(admitted.account_id, "c3ebd30f-6bb4-4c31-9016-bec57e986c93");
             assert!(admitted.capabilities.contains(&Capability::NodeSettings));
-            assert!(!admitted.client_features.livekit_voice_v1);
+            assert!(!admitted.capabilities.contains(&Capability::LivekitVoice));
             devices.push(admitted.user_id);
         }
         assert_ne!(

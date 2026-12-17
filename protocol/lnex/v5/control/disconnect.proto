@@ -1,0 +1,5 @@
+syntax = "proto3";
+package lnex.v5;
+
+// Client-initiated close or server notice sent before closing a session.
+message Disconnect { string reason = 1; }

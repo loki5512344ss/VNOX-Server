@@ -10,14 +10,13 @@ mod handshake;
 mod session_cases;
 
 use ed25519_dalek::SigningKey;
-use prost::Message;
 use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::AsyncWriteExt;
 use vnox_gateway::{
     bootstrap::server_identity::ServerIdentity,
     domain::{channels, config::Config, session, storage::Storage},
     net::{io, state::State},
-    proto::v5::{self, ClientFrame, ServerFrame, client_frame, server_frame},
+    proto::v5::{ClientFrame, ServerFrame, client_frame, server_frame},
 };
 
 async fn state() -> State {

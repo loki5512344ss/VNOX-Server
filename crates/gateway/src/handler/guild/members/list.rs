@@ -1,12 +1,11 @@
 use anyhow::Result;
-use prost::Message;
 
 use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
-    proto::{
-        GuildMemberInfoPayload, GuildMemberListFetchPayload, GuildMemberListPayload,
-        GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload, RoleAssignPayload,
+    proto::v5::{
+        AssignRole, AssignRoleResult, GuildMemberInfo, ListGuildMembers, ListGuildMembersResult,
+        UnassignRole, UnassignRoleResult,
     },
 };
 
@@ -16,10 +15,9 @@ use super::{require_perm, send_err};
 pub async fn handle_member_list_fetch(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: ListGuildMembers,
     state: &State,
 ) -> Result<()> {
-    let req = GuildMemberListFetchPayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -48,9 +46,9 @@ pub async fn handle_member_list_fetch(
         .map(|g| g.owner_id);
 
     let rows = state.storage.list_guild_members(&req.guild_id).await?;
-    let members: Vec<GuildMemberInfoPayload> = rows
+    let members: Vec<GuildMemberInfo> = rows
         .into_iter()
-        .map(|r| GuildMemberInfoPayload {
+        .map(|r| GuildMemberInfo {
             user_id: r.user_id.clone(),
             nickname: r.nickname,
             joined_at: r.joined_at,
@@ -60,13 +58,13 @@ pub async fn handle_member_list_fetch(
         })
         .collect();
     let _ = sess;
-    let resp = GuildMemberListPayload {
+    let resp = ListGuildMembersResult {
         guild_id: req.guild_id,
         members,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildMemberList(
-            (resp).clone(),
+        .send(crate::net::outbound::ServerMessage::ListGuildMembersResult(
+            resp,
         ))
         .await?;
     Ok(())
@@ -76,10 +74,9 @@ pub async fn handle_member_list_fetch(
 pub async fn handle_role_assign(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: AssignRole,
     state: &State,
 ) -> Result<()> {
-    let req = RoleAssignPayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -146,11 +143,11 @@ pub async fn handle_role_assign(
     drop(access);
     // Confirm to caller.
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildRoleAssign(
-            RoleAssignPayload {
-                guild_id: req.guild_id.clone(),
-                user_id: req.user_id.clone(),
-                role_id: req.role_id.clone(),
+        .send(crate::net::outbound::ServerMessage::AssignRoleResult(
+            AssignRoleResult {
+                guild_id: req.guild_id,
+                user_id: req.user_id,
+                role_id: req.role_id,
             },
         ))
         .await?;
@@ -161,10 +158,9 @@ pub async fn handle_role_assign(
 pub async fn handle_role_unassign(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: UnassignRole,
     state: &State,
 ) -> Result<()> {
-    let req = RoleAssignPayload::decode(payload)?;
     let sess = match session::get(&state.sessions, session_id).await {
         Some(s) => s,
         None => return Ok(()),
@@ -232,11 +228,11 @@ pub async fn handle_role_unassign(
 
     drop(access);
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildRoleUnassign(
-            RoleAssignPayload {
-                guild_id: req.guild_id.clone(),
-                user_id: req.user_id.clone(),
-                role_id: req.role_id.clone(),
+        .send(crate::net::outbound::ServerMessage::UnassignRoleResult(
+            UnassignRoleResult {
+                guild_id: req.guild_id,
+                user_id: req.user_id,
+                role_id: req.role_id,
             },
         ))
         .await?;

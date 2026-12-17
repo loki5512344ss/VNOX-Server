@@ -25,10 +25,10 @@ pub async fn deliver_frame(
         ServerMessage::ChannelCreatedEvent(_) | ServerMessage::ChannelEditedEvent(_) => {
             crate::handler::channel::may_deliver_metadata(state, session_id, &msg.data).await
         }
-        ServerMessage::ForumChanged(event) => {
+        ServerMessage::ForumChangedEvent(event) => {
             crate::handler::forum::may_deliver(state, session_id, event).await
         }
-        ServerMessage::ProfileUpdated(event) => {
+        ServerMessage::ProfileUpdatedEvent(event) => {
             crate::handler::profile::may_deliver(state, session_id, event).await
         }
         ServerMessage::MediaEvent(event) => {

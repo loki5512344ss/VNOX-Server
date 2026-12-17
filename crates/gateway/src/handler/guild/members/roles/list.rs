@@ -1,16 +1,19 @@
-use super::{
-    GuildRoleInfoPayload, GuildRoleListFetchPayload, GuildRoleListPayload, Message, Result, State,
-    send_err, session,
+use crate::{
+    domain::session,
+    net::state::State,
+    proto::v5::{ListGuildRoles, ListGuildRolesResult, RoleInfo},
 };
+use anyhow::Result;
+
+use super::super::{send_err, wire};
 
 /// Fetch all roles defined in a guild (visible to all members).
 pub async fn handle_role_list_fetch(
     outbound: &mut impl crate::net::outbound::MessageSink,
     session_id: &str,
-    payload: &[u8],
+    req: ListGuildRoles,
     state: &State,
 ) -> Result<()> {
-    let req = GuildRoleListFetchPayload::decode(payload)?;
     let Some(sess) = session::get(&state.sessions, session_id).await else {
         return Ok(());
     };
@@ -31,24 +34,24 @@ pub async fn handle_role_list_fetch(
     }
 
     let rows = state.storage.list_guild_roles(&req.guild_id).await?;
-    let roles: Vec<GuildRoleInfoPayload> = rows
+    let roles: Vec<RoleInfo> = rows
         .into_iter()
-        .map(|r| GuildRoleInfoPayload {
+        .map(|r| RoleInfo {
             id: r.id,
             guild_id: r.guild_id,
             name: r.name,
             color: r.color,
-            permissions: r.permissions as u64,
+            permissions: wire::permissions_wire(r.permissions as u64),
             position: r.position,
         })
         .collect();
-    let resp = GuildRoleListPayload {
+    let resp = ListGuildRolesResult {
         guild_id: req.guild_id,
         roles,
     };
     outbound
-        .send(crate::net::outbound::ServerMessage::GuildRoleList(
-            (resp).clone(),
+        .send(crate::net::outbound::ServerMessage::ListGuildRolesResult(
+            resp,
         ))
         .await?;
     Ok(())

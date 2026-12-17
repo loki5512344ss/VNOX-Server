@@ -1,5 +1,11 @@
-use super::{Ctx, Cursor, MAX_BYTES, PacketId, handle, proto, validate};
+use super::{Ctx, Cursor, MAX_BYTES, Request, Result, handle, validate};
 use crate::net::io;
+use crate::proto::v5::{self, FetchAttachment, UploadAttachment, server_frame};
+use prost::Message;
+
+fn error_code(error: &v5::Error) -> v5::ErrorCode {
+    v5::codes::error_code_or_internal(error.code)
+}
 
 #[tokio::test]
 async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result<()> {
@@ -45,41 +51,33 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
         .get_mut(&session.session_id)
         .expect("test session exists")
         .channel_id = Some("private".into());
-    for (pid, payload) in [
-        (
-            PacketId::AttachmentUpload,
-            proto::AttachmentUpload {
-                request_id: "up".into(),
-                channel_id: "private".into(),
-                data: vec![1],
-            }
-            .encode_to_vec(),
-        ),
-        (
-            PacketId::AttachmentFetch,
-            proto::AttachmentFetch {
-                request_id: "get".into(),
-                channel_id: "private".into(),
-                attachment_id: "hidden".into(),
-            }
-            .encode_to_vec(),
-        ),
+    for request in [
+        Request::Upload(UploadAttachment {
+            channel_id: "private".into(),
+            data: vec![1],
+        }),
+        Request::Fetch(FetchAttachment {
+            channel_id: "private".into(),
+            attachment_id: "hidden".into(),
+        }),
     ] {
         let (mut stream, mut peer) = tokio::io::duplex(4096);
+        let mut seq = 0;
         handle(
             &mut Ctx {
-                outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
+                outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
                 state: &state,
             },
             &session.session_id,
-            pid,
-            &payload,
+            request,
         )
         .await?;
-        let (_, bytes) = io::read_packet(&mut peer).await?;
-        let response = proto::AttachmentResult::decode(bytes.as_slice())?;
-        assert_eq!(response.error, "guild membership required");
-        assert!(response.data.is_empty());
+        let frame = io::read_server_frame(&mut peer).await?;
+        let Some(server_frame::Body::Error(error)) = frame.body else {
+            anyhow::bail!("expected top-level Error");
+        };
+        assert_eq!(error_code(&error), v5::ErrorCode::Forbidden);
+        assert_eq!(error.message, "guild membership required");
     }
     // A valid public-channel upload is persisted, announced, and fetchable by another joined participant.
     channels::create(
@@ -102,30 +100,33 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
     image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png)?;
     let png = png.into_inner();
     let (mut stream, mut peer) = tokio::io::duplex(8192);
-    let upload = proto::AttachmentUpload {
-        request_id: "valid".into(),
+    let mut seq = 0;
+    let upload = UploadAttachment {
         channel_id: "public".into(),
         data: png.clone(),
     };
     handle(
         &mut Ctx {
-            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
             state: &state,
         },
         &session.session_id,
-        PacketId::AttachmentUpload,
-        &upload.encode_to_vec(),
+        Request::Upload(upload),
     )
     .await?;
-    let (_, bytes) = io::read_packet(&mut peer).await?;
-    let accepted = proto::AttachmentResult::decode(bytes.as_slice())?;
-    assert!(accepted.error.is_empty(), "{}", accepted.error);
+    let frame = io::read_server_frame(&mut peer).await?;
+    assert_eq!(frame.request_id, 0);
+    let Some(server_frame::Body::UploadAttachmentResult(accepted)) = frame.body else {
+        anyhow::bail!("expected UploadAttachmentResult");
+    };
+    assert_eq!(accepted.channel_id, "public");
     assert!(!accepted.attachment_id.is_empty());
+    assert_eq!(accepted.mime, "image/png");
     let announced = broadcasts.recv().await?;
     assert_eq!(announced.channel_id.as_deref(), Some("public"));
     let encoded = crate::net::outbound::encode(&announced.data, 0);
-    let frame = crate::proto::v5::ServerFrame::decode(&encoded[4..])?;
-    let Some(crate::proto::v5::server_frame::Body::ChatMessageEvent(event)) = frame.body else {
+    let frame = v5::ServerFrame::decode(&encoded[4..])?;
+    let Some(server_frame::Body::ChatMessageEvent(event)) = frame.body else {
         anyhow::bail!("expected ChatMessageEvent");
     };
     let message = event.message.expect("chat message body");
@@ -142,24 +143,25 @@ async fn authenticated_upload_broadcast_fetch_and_revoked_membership() -> Result
         .get_mut(&recipient.session_id)
         .expect("recipient exists")
         .channel_id = Some("public".into());
-    let fetch = proto::AttachmentFetch {
-        request_id: "fetch".into(),
+    let fetch = FetchAttachment {
         channel_id: "public".into(),
-        attachment_id: accepted.attachment_id,
+        attachment_id: accepted.attachment_id.clone(),
     };
     handle(
         &mut Ctx {
-            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut 0),
+            outbound: &mut crate::net::outbound::SessionSink::new(&mut stream, &mut seq),
             state: &state,
         },
         &recipient.session_id,
-        PacketId::AttachmentFetch,
-        &fetch.encode_to_vec(),
+        Request::Fetch(fetch),
     )
     .await?;
-    let (_, bytes) = io::read_packet(&mut peer).await?;
-    let fetched = proto::AttachmentResult::decode(bytes.as_slice())?;
-    assert!(fetched.error.is_empty(), "{}", fetched.error);
+    let frame = io::read_server_frame(&mut peer).await?;
+    let Some(server_frame::Body::FetchAttachmentResult(fetched)) = frame.body else {
+        anyhow::bail!("expected FetchAttachmentResult");
+    };
+    assert_eq!(fetched.channel_id, "public");
+    assert_eq!(fetched.attachment_id, accepted.attachment_id);
     assert_eq!(fetched.mime, "image/png");
     assert_eq!(fetched.data, png);
     Ok(())
@@ -206,5 +208,3 @@ fn validates_real_png_and_rejects_truncation() {
     assert_eq!(validate(bytes.get_ref()).expect("valid png"), "image/png");
     assert!(validate(&bytes.get_ref()[..24]).is_err());
 }
-use super::Result;
-use prost::Message;

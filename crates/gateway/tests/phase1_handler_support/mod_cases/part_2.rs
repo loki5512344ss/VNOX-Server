@@ -1,4 +1,13 @@
 impl Wire {
+    pub async fn receive_server_frame(&mut self) -> v5::ServerFrame {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            io::read_server_frame(&mut self.peer),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
     pub async fn dispatch_only(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
         self.dispatch_legacy(state, sid, pid, bytes).await;
     }

@@ -87,20 +87,6 @@ impl Wire {
                 session.capabilities.push(v5::Capability::DeviceDelivery);
             }
         }
-        self.dispatch_legacy(
-            state,
-            sid,
-            PacketId::ClientFeatures,
-            &ClientFeatures {
-                node_settings: true,
-                channel_structure: true,
-                forums: true,
-                lnex_phase1: enabled,
-                livekit_voice_v1: false,
-            }
-            .encode_to_vec(),
-        )
-        .await;
     }
     pub async fn dispatch_legacy(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
         let mut outbound = SessionSink::new(&mut self.server, &mut self.seq);

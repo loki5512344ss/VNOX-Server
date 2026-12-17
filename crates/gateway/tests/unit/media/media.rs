@@ -2,7 +2,7 @@ use super::{
     ICE, MediaControl, OFFER, Runtime, START, STOP, SignalBudget, UNWATCH, WATCH, validate,
 };
 
-fn req(action: u32, id: &str) -> MediaControl {
+fn req(action: i32, id: &str) -> MediaControl {
     MediaControl {
         action,
         channel_id: "voice".into(),

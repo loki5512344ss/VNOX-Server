@@ -1,0 +1,56 @@
+syntax = "proto3";
+package lnex.v5;
+
+message GuildInfo {
+  string id = 1;
+  string owner_id = 2;
+  string name = 3;
+  int64 member_count = 4;
+  int64 created_at = 5;
+}
+
+message CreateGuild { string name = 1; }
+message CreateGuildResult { GuildInfo guild = 1; }
+
+message DeleteGuild { string guild_id = 1; }
+message DeleteGuildResult { string guild_id = 1; }
+
+message ListGuilds {}
+message ListGuildsResult { repeated GuildInfo guilds = 1; }
+
+message JoinGuild { string guild_id = 1; }
+message JoinGuildResult { string guild_id = 1; }
+
+message LeaveGuild {
+  string guild_id = 1;
+  // Empty means the authenticated session leaves itself.
+  string user_id = 2;
+}
+message LeaveGuildResult {
+  string guild_id = 1;
+  string user_id = 2;
+}
+
+message KickGuildMember {
+  string guild_id = 1;
+  string user_id = 2;
+}
+message KickGuildMemberResult {
+  string guild_id = 1;
+  string user_id = 2;
+}
+
+message GuildMemberInfo {
+  string user_id = 1;
+  string nickname = 2;
+  int64 joined_at = 3;
+  string role_color = 4;
+  string role_name = 5;
+  bool is_owner = 6;
+}
+
+message ListGuildMembers { string guild_id = 1; }
+message ListGuildMembersResult {
+  string guild_id = 1;
+  repeated GuildMemberInfo members = 2;
+}

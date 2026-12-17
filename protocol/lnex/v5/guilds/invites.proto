@@ -1,0 +1,37 @@
+syntax = "proto3";
+package lnex.v5;
+
+message InviteInfo {
+  string id = 1;
+  string guild_id = 2;
+  string guild_name = 3;
+  string code = 4;
+  string creator_id = 5;
+  optional int64 max_uses = 6;
+  int64 uses = 7;
+  optional int64 expires_at = 8;
+  int64 created_at = 9;
+}
+
+message CreateInvite {
+  string guild_id = 1;
+  optional int64 max_uses = 2;
+  optional int64 expires_in_seconds = 3;
+}
+message CreateInviteResult { InviteInfo invite = 1; }
+
+message AcceptInvite { string code = 1; }
+message AcceptInviteResult {
+  string code = 1;
+  string guild_id = 2;
+  string guild_name = 3;
+}
+
+message DeleteInvite {
+  string guild_id = 1;
+  string invite_id = 2;
+}
+message DeleteInviteResult {
+  string guild_id = 1;
+  string invite_id = 2;
+}
