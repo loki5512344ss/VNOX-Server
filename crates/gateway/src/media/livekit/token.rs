@@ -71,7 +71,7 @@ pub fn issue(
     let token = jsonwebtoken::encode(
         &header,
         &claims,
-        &EncodingKey::from_secret(api_secret.as_bytes()),
+        &EncodingKey::from_secret(api_secret.as_bytes())?,
     )?;
     Ok((token, expires_at))
 }
