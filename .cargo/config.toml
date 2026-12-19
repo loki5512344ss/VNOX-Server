@@ -12,8 +12,8 @@ RUST_MIN_STACK = "8388608"
 jobs = 6
 
 [profile.dev]
-# Less debug info = less RAM per codegen unit, faster cold builds.
-debug = 1
+# Line tables keep panic backtraces readable; far smaller binaries link faster.
+debug = "line-tables-only"
 # More codegen units = smaller per-unit memory footprint.
 codegen-units = 16
 # Don't keep intermediate artifacts for every dep.
@@ -27,3 +27,17 @@ codegen-units = 16
 [profile.release]
 debug = 0
 codegen-units = 16
+
+# CI and one-off test runs: no debug info, no incremental state. Use with
+# `cargo test --profile ci` so clippy and tests share one set of artifacts.
+[profile.ci]
+inherits = "dev"
+debug = false
+incremental = false
+split-debuginfo = "off"
+
+[alias]
+# Fast inner loop: unit tests of library and binary targets only.
+quick = "test --workspace --lib --bins"
+# Everything CI runs (integration tests included).
+full = "test --workspace"
