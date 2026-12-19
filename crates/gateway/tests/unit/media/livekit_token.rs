@@ -28,7 +28,7 @@ fn decode_token(token: &str, secret: &str) -> jsonwebtoken::errors::Result<Token
     validation.validate_exp = false;
     decode::<TokenClaims>(
         token,
-        &DecodingKey::from_secret(secret.as_bytes()),
+        &DecodingKey::from_secret(secret.as_bytes())?,
         &validation,
     )
     .map(|data| data.claims)

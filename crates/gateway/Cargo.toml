@@ -40,19 +40,19 @@ bitflags = "2.13.2"
 prost = "0.14.6"
 
 # TLS 1.3 support
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "logging", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "logging", "std"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
-rcgen = "0.14.11"
+rcgen = "0.14.12"
 
 subtle.workspace = true
 hmac.workspace = true
 reqwest.workspace = true
 url = "2.5.9"
-jsonwebtoken = { version = "11.1.0", default-features = false, features = ["use_pem", "rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "rust_crypto"] }
 
 [dev-dependencies]
 # Test clients: a TLS 1.2 only client needs the `tls12` feature of rustls.
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 # Router-level tests drive the admin app in-process.
 tower = { version = "0.5", features = ["util"] }
 

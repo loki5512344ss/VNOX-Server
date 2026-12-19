@@ -39,7 +39,7 @@ fn decode_token(token: &str) -> TokenClaims {
     validation.validate_exp = false;
     decode::<TokenClaims>(
         token,
-        &DecodingKey::from_secret(b"devsecret-devsecret-devsecret-00"),
+        &DecodingKey::from_secret(b"devsecret-devsecret-devsecret-00").expect("key"),
         &validation,
     )
     .expect("decode")
