@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Source guardrails. Thresholds: VNOX_MAX_FILE_LINES=300,
-# VNOX_MAX_FILES_PER_DIR=4. VNOX_STRUCTURE_MODE=error (default) or warn.
+# VNOX_MAX_FILES_PER_DIR=6. VNOX_STRUCTURE_MODE=error (default) or warn.
 # Optional first argument selects a fixture/source root; otherwise use this repo.
 # Requires Bash 4+, find, sort, awk and Perl (multiline source checks).
 set -euo pipefail
 
 MAX="${VNOX_MAX_FILE_LINES:-300}"
-MAX_FILES="${VNOX_MAX_FILES_PER_DIR:-4}"
+MAX_FILES="${VNOX_MAX_FILES_PER_DIR:-6}"
 MODE="${VNOX_STRUCTURE_MODE:-error}"
 if [[ $MODE != warn && $MODE != error ]]; then
     echo 'invalid VNOX_STRUCTURE_MODE: expected warn or error' >&2

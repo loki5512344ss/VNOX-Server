@@ -11,7 +11,7 @@ check() {
     local name=$1 expected_status=$2 expected_output=$3
     shift 3
     local output status=0
-    output=$(env -u VNOX_STRUCTURE_MODE -u VNOX_MAX_FILE_LINES -u VNOX_MAX_FILES_PER_DIR "$@" bash "$SCRIPT" "$FIXTURES/tree" 2>&1) || status=$?
+    output=$(env -u VNOX_STRUCTURE_MODE -u VNOX_MAX_FILE_LINES -u VNOX_MAX_FILES_PER_DIR VNOX_MAX_FILES_PER_DIR=4 "$@" bash "$SCRIPT" "$FIXTURES/tree" 2>&1) || status=$?
     if [[ $status == "$expected_status" && $output == *"$expected_output"* ]]; then
         echo "ok - $name"
         passed=$((passed + 1))

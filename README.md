@@ -152,7 +152,7 @@ and `bash tests/check-structure.sh` for temporary-tree fixture tests. The guard
 requires Bash 4+, Perl, find, sort and awk. It defaults to warnings with exit 0;
 `VNOX_STRUCTURE_MODE=error` keeps warning annotations and exits 1 when violations exist.
 `VNOX_MAX_FILE_LINES` defaults to 300 for `.rs` and `.slint` files, and
-`VNOX_MAX_FILES_PER_DIR` defaults to 4 direct `.rs`, `.slint` and `.proto` files.
+`VNOX_MAX_FILES_PER_DIR` defaults to 6 direct `.rs`, `.slint` and `.proto` files.
 
 The guard also checks multiline inline `cfg(test)` modules in production Rust,
 `allow` attributes without `reason =`, and TODO/FIXME lines without a link such
