@@ -28,8 +28,7 @@ codegen-units = 16
 debug = 0
 codegen-units = 16
 
-# CI and one-off test runs: no debug info, no incremental state. Use with
-# `cargo test --profile ci` so clippy and tests share one set of artifacts.
+# CI test runs: no debug info and no incremental state (`cargo test --profile ci`).
 [profile.ci]
 inherits = "dev"
 debug = false
