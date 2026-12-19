@@ -2,34 +2,15 @@ use prost::Message;
 use vnox_gateway::proto::*;
 
 #[test]
-fn old_device_group_packet_ids_are_gone() {
-    for raw in 0x0250u16..=0x0259 {
-        assert_eq!(PacketId::from_u16(raw), None, "legacy id 0x{raw:04x}");
-    }
-    assert_eq!(PacketId::from_u16(3), Some(PacketId::Session));
-    for raw in [
-        0x0012, 0x0042, 0x0043, 0x00FF, 0x0180, 0x0181, 0x0200, 0x0201, 0x0202, 0x0203,
-        0x0204, 0x0205, 0x0206, 0x0220, 0x0221, 0x0222, 0x0230, 0x0231, 0x0232, 0x0240,
-        0x0241, 0x0242,
-    ] {
-        assert_eq!(
-            PacketId::from_u16(raw),
-            None,
-            "migrated content id 0x{raw:04x}"
-        );
-    }
-    for raw in 0x0100u16..=0x0113 {
-        assert_eq!(
-            PacketId::from_u16(raw),
-            None,
-            "migrated guild id 0x{raw:04x}"
-        );
-    }
-    for raw in 0..=u16::MAX {
-        if let Some(id) = PacketId::from_u16(raw) {
-            assert_eq!(id as u16, raw);
-        }
-    }
+fn reserved_tag_15_is_unknown_in_both_v5_frames() {
+    // request_id=7 plus field 15 length-delimited (key 15<<3|2 = 0x7a).
+    let raw = [0x08, 0x07, 0x7a, 0x02, 0x08, 0x01];
+    let client = v5::ClientFrame::decode(&raw[..]).unwrap();
+    assert_eq!(client.request_id, 7);
+    assert!(client.body.is_none());
+    let server = v5::ServerFrame::decode(&raw[..]).unwrap();
+    assert_eq!(server.request_id, 7);
+    assert!(server.body.is_none());
 }
 
 #[test]

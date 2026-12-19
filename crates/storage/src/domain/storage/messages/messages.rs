@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::proto::ChatMessagePayload;
+use crate::proto::v5::ChatMessage;
 
 use super::Pool;
 
@@ -16,7 +16,7 @@ struct MsgRow {
 }
 
 impl super::Storage {
-    pub async fn save_message(&self, msg: &ChatMessagePayload) -> Result<()> {
+    pub async fn save_message(&self, msg: &ChatMessage) -> Result<()> {
         match &self.pool {
             Pool::Sqlite(p) => {
                 sqlx::query("INSERT OR IGNORE INTO messages (id,channel_id,sender_id,content,timestamp,reply_to) VALUES (?,?,?,?,?,?)")
@@ -38,7 +38,7 @@ impl super::Storage {
         &self,
         channel_id: &str,
         limit: i64,
-    ) -> Result<Vec<ChatMessagePayload>> {
+    ) -> Result<Vec<ChatMessage>> {
         let rows = match &self.pool {
             Pool::Sqlite(p) => {
                 sqlx::query_as::<_, MsgRow>(
@@ -65,7 +65,7 @@ impl super::Storage {
         };
         Ok(rows
             .into_iter()
-            .map(|r| ChatMessagePayload {
+            .map(|r| ChatMessage {
                 message_id: r.id,
                 channel_id: r.channel_id,
                 sender_id: r.sender_id,
@@ -232,7 +232,7 @@ impl super::Storage {
         }
     }
 
-    pub async fn get_message(&self, message_id: &str) -> Result<Option<ChatMessagePayload>> {
+    pub async fn get_message(&self, message_id: &str) -> Result<Option<ChatMessage>> {
         match &self.pool {
             Pool::Sqlite(p) => Ok(sqlx::query_as::<_, MsgRow>(
                 "SELECT id,channel_id,sender_id,content,timestamp,reply_to FROM messages WHERE id=?",
@@ -240,7 +240,7 @@ impl super::Storage {
             .bind(message_id)
             .fetch_optional(p)
             .await?
-            .map(|r| ChatMessagePayload {
+            .map(|r| ChatMessage {
                 message_id: r.id,
                 channel_id: r.channel_id,
                 sender_id: r.sender_id,
@@ -255,7 +255,7 @@ impl super::Storage {
             .bind(message_id)
             .fetch_optional(p)
             .await?
-            .map(|r| ChatMessagePayload {
+            .map(|r| ChatMessage {
                 message_id: r.id,
                 channel_id: r.channel_id,
                 sender_id: r.sender_id,

@@ -1,11 +1,8 @@
-//! Typed outbound control messages. Migrated bodies travel directly in v5 frames;
-//! the remaining not-yet-migrated packets stay in the temporary `LegacyPacket` body.
-use crate::proto::{self, PacketId, v5};
-use prost::Message;
+//! Typed outbound control messages; every message travels directly in a v5 frame.
+use crate::proto::v5;
 
 macro_rules! messages {
     (
-        legacy: $($variant:ident($body:ident) => $id:ident),* $(,)? ;
         responses: $($rvar:ident($rbody:ident) => $rout:ident),* $(,)? ;
         pushes: $($pvar:ident($pbody:ident) => $pout:ident),* $(,)?
     ) => {
@@ -15,45 +12,19 @@ macro_rules! messages {
         )]
         #[derive(Clone, Debug)]
         pub enum ServerMessage {
-            $($variant(proto::$body),)*
+            Pong(v5::Pong),
             /// Top-level v5 error body.
             ErrorV5(v5::Error),
             $($rvar(v5::$rbody),)*
             $($pvar(v5::$pbody),)*
         }
         impl ServerMessage {
-            fn legacy_payload(&self) -> Option<(PacketId, Vec<u8>)> {
-                match self {
-                    $(
-                        Self::$variant(body) => Some((PacketId::$id, body.encode_to_vec())),
-                    )*
-                    _ => None,
-                }
-            }
-
             /// Convert a typed message into its v5 envelope. Responses echo the request
             /// id; pushed events always carry `request_id = 0`.
             pub(crate) fn server_frame(&self, request_id: u64) -> v5::ServerFrame {
                 use v5::server_frame::Body as Out;
                 match self {
-                    Self::Pong(pong) => result_frame(request_id, Out::Pong(v5::Pong {
-                        timestamp: pong.timestamp,
-                    })),
-                    Self::Error(error) => {
-                        let code = proto::ErrorCode::from_u32(error.code)
-                            .map(v5::codes::from_v4)
-                            .unwrap_or(v5::ErrorCode::Internal);
-                        v5::ServerFrame {
-                            request_id,
-                            body: Some(Out::Error(v5::Error {
-                                code: code as i32,
-                                message: error.message.chars().take(256).collect(),
-                                retry_after_ms: 0,
-                                protocol_min: 0,
-                                protocol_max: 0,
-                            })),
-                        }
-                    }
+                    Self::Pong(pong) => result_frame(request_id, Out::Pong(pong.clone())),
                     Self::ErrorV5(error) => v5::ServerFrame {
                         request_id,
                         body: Some(Out::Error(error.clone())),
@@ -64,28 +35,6 @@ macro_rules! messages {
                     $(
                         Self::$pvar(event) => result_frame(0, Out::$pout(event.clone())),
                     )*
-                    _ => {
-                        if let Some((id, payload)) = self.legacy_payload() {
-                            v5::ServerFrame {
-                                request_id,
-                                body: Some(Out::Legacy(v5::LegacyPacket {
-                                    packet_id: id as u32,
-                                    payload,
-                                })),
-                            }
-                        } else {
-                            v5::ServerFrame {
-                                request_id,
-                                body: Some(Out::Error(v5::Error {
-                                    code: v5::ErrorCode::Internal as i32,
-                                    message: "invalid server message".into(),
-                                    retry_after_ms: 0,
-                                    protocol_min: 0,
-                                    protocol_max: 0,
-                                })),
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -100,10 +49,6 @@ fn result_frame(request_id: u64, body: v5::server_frame::Body) -> v5::ServerFram
 }
 
 messages! {
-    legacy:
-    Session(Session) => Session,
-    Pong(Pong) => Pong,
-    Error(Error) => Error;
     responses:
     RegisterDeviceResult(RegisterDeviceResult) => RegisterDeviceResult,
     ListDevicesResult(ListDevicesResult) => ListDevicesResult,

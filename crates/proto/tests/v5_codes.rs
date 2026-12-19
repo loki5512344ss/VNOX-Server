@@ -1,7 +1,6 @@
 //! Error and capability rules from the LNEx v5 specification.
-use vnox_proto::ErrorCode as V4Code;
 use vnox_proto::v5::codes::{
-    Capability, ErrorCode, error_code_or_internal, from_phase1, from_v4, negotiate,
+    Capability, ErrorCode, error_code_or_internal, from_phase1, negotiate,
 };
 
 #[test]
@@ -43,24 +42,6 @@ fn unknown_code_is_treated_as_internal() {
     assert_eq!(error_code_or_internal(15), ErrorCode::Internal);
     assert_eq!(error_code_or_internal(-3), ErrorCode::Internal);
     assert_eq!(error_code_or_internal(9999), ErrorCode::Internal);
-}
-
-#[test]
-fn v4_codes_map_as_documented() {
-    assert_eq!(
-        from_v4(V4Code::VersionMismatch),
-        ErrorCode::UnsupportedVersion
-    );
-    assert_eq!(from_v4(V4Code::AuthFailed), ErrorCode::AuthFailed);
-    assert_eq!(from_v4(V4Code::SessionExpired), ErrorCode::SessionExpired);
-    assert_eq!(from_v4(V4Code::PermissionDenied), ErrorCode::Forbidden);
-    assert_eq!(from_v4(V4Code::ChannelNotFound), ErrorCode::NotFound);
-    assert_eq!(from_v4(V4Code::GuildNotFound), ErrorCode::NotFound);
-    assert_eq!(from_v4(V4Code::RateLimited), ErrorCode::RateLimited);
-    assert_eq!(from_v4(V4Code::InvalidPacket), ErrorCode::InvalidRequest);
-    assert_eq!(from_v4(V4Code::NodeUnavailable), ErrorCode::Unavailable);
-    assert_eq!(from_v4(V4Code::Blocked), ErrorCode::Forbidden);
-    assert_eq!(from_v4(V4Code::Internal), ErrorCode::Internal);
 }
 
 #[test]

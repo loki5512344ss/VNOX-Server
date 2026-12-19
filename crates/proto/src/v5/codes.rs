@@ -1,26 +1,10 @@
 //! Error codes and capabilities: the single vocabulary shared by every v5 message.
 
 pub use super::{Capability, ErrorCode};
-use crate::ErrorCode as V4Code;
 
 /// Decode a wire error code; an unknown value is treated as `INTERNAL`.
 pub fn error_code_or_internal(value: i32) -> ErrorCode {
     ErrorCode::try_from(value).unwrap_or(ErrorCode::Internal)
-}
-
-/// Map a v4 gateway error code to its v5 name.
-pub fn from_v4(code: V4Code) -> ErrorCode {
-    match code {
-        V4Code::VersionMismatch => ErrorCode::UnsupportedVersion,
-        V4Code::AuthFailed => ErrorCode::AuthFailed,
-        V4Code::SessionExpired => ErrorCode::SessionExpired,
-        V4Code::PermissionDenied | V4Code::Blocked => ErrorCode::Forbidden,
-        V4Code::ChannelNotFound | V4Code::GuildNotFound => ErrorCode::NotFound,
-        V4Code::RateLimited => ErrorCode::RateLimited,
-        V4Code::InvalidPacket => ErrorCode::InvalidRequest,
-        V4Code::NodeUnavailable => ErrorCode::Unavailable,
-        V4Code::Internal => ErrorCode::Internal,
-    }
 }
 
 /// Map an old phase1 storage error number to its v5 name; unknown numbers become `INTERNAL`.

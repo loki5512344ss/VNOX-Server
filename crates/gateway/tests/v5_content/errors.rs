@@ -1,5 +1,10 @@
 use crate::support::{error_of, fixture, ping, send, stop};
-use vnox_gateway::proto::v5::{self, Capability, ErrorCode, ForumOperation, client_frame::Body};
+use vnox_gateway::{
+    net::io,
+    proto::v5::{
+        self, Capability, ClientFrame, ErrorCode, ForumOperation, client_frame::Body,
+    },
+};
 
 #[tokio::test]
 async fn request_error_is_top_level_with_echo_and_connection_alive() {
@@ -84,32 +89,21 @@ async fn content_requests_without_capability_get_capability_required() {
 }
 
 #[tokio::test]
-async fn removed_legacy_content_packet_ids_answer_not_supported_and_stay_alive() {
+async fn empty_body_answers_not_supported_and_connection_stays_alive() {
     let f = fixture(vec![]).await;
     let (task, mut peer) = f.connect();
-    let ids = (0x0100u32..=0x0113)
-        .chain([0x0012, 0x0042, 0x0043, 0x00FF, 0x0180, 0x0181])
-        .chain(0x0200u32..=0x0206)
-        .chain(0x0220u32..=0x0222)
-        .chain(0x0230u32..=0x0232)
-        .chain(0x0240u32..=0x0242);
-    for (offset, packet_id) in ids.enumerate() {
-        let request_id = 600 + offset as u64;
-        let frame = send(
-            &mut peer,
-            request_id,
-            Body::Legacy(v5::LegacyPacket {
-                packet_id,
-                payload: vec![10, 0],
-            }),
-        )
-        .await;
-        assert_eq!(
-            error_of(frame).code,
-            ErrorCode::NotSupported as i32,
-            "legacy packet 0x{packet_id:04x}"
-        );
-    }
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 600,
+            body: None,
+        },
+    )
+    .await
+    .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 600);
+    assert_eq!(error_of(frame).code, ErrorCode::NotSupported as i32);
     ping(&mut peer, 700).await;
     stop(task, peer).await;
     f.cleanup().await;

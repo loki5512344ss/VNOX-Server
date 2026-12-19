@@ -108,7 +108,7 @@ async fn durable_outbox_and_receipts_survive_database_reopen() {
     hook.direction = "outgoing".into();
     hook.sealed_secret = secrets::seal(&[7; 32], &hook.id, &secret).unwrap();
     database.insert_hook(&hook).await.unwrap();
-    let msg = ChatMessagePayload {
+    let msg = v5::ChatMessage {
         message_id: "persistent".into(),
         channel_id: "target".into(),
         sender_id: "webhook:incoming".into(),

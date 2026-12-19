@@ -9,16 +9,13 @@ use crate::{
     handler::{
         Ctx,
         deliver::deliver_frame,
-        dispatch::{dispatch as legacy_dispatch, dispatch_v5, handles_content_v5},
+        dispatch::{dispatch_v5, handles_content_v5},
     },
     net::{
         io,
         state::{BroadcastMsg, State},
     },
-    proto::{
-        PacketId,
-        v5::{self, Capability, client_frame::Body},
-    },
+    proto::v5::{self, Capability, client_frame::Body},
 };
 
 fn v5_error(code: v5::ErrorCode, message: &str) -> v5::Error {
@@ -110,36 +107,10 @@ pub async fn run_session<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         let mut outbound = SessionSink::new(stream, seq);
                         outbound.set_request_id(request_id);
                         outbound
-                            .send(ServerMessage::Pong(crate::proto::PongPayload {
+                            .send(ServerMessage::Pong(v5::Pong {
                                 timestamp: ping.timestamp,
                             }))
                             .await?;
-                    }
-                    Some(Body::Legacy(legacy)) => {
-                        let pid = u16::try_from(legacy.packet_id)
-                            .ok()
-                            .and_then(PacketId::from_u16);
-                        let Some(pid) = pid else {
-                            warn!("{addr} unknown legacy packet {}", legacy.packet_id);
-                            direct_error(
-                                stream,
-                                seq,
-                                request_id,
-                                v5::ErrorCode::NotSupported,
-                                "unknown legacy packet",
-                            ).await?;
-                            continue;
-                        };
-                        let mut outbound = SessionSink::new(stream, seq);
-                        outbound.set_request_id(request_id);
-                        legacy_dispatch(
-                            &mut Ctx { outbound: &mut outbound, state },
-                            session_id,
-                            pid,
-                            &legacy.payload,
-                            addr,
-                        )
-                        .await?;
                     }
                     Some(body) if crate::handler::chat::handles(&body) => {
                         let mut outbound = SessionSink::new(stream, seq);

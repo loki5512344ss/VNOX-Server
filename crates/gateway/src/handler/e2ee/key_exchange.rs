@@ -4,7 +4,7 @@ use tracing::warn;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{self, ErrorCode, v5},
+    proto::v5,
 };
 
 pub async fn handle_e2ee_key_exchange(
@@ -27,12 +27,13 @@ pub async fn handle_e2ee_key_exchange(
 
     if state.storage.is_blocked(&other_id, &my_id).await? {
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: ErrorCode::Blocked as u32,
-                    message: "blocked".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::Forbidden as i32,
+                message: "blocked".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }

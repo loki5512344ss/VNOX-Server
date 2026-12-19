@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
-    proto::v5::{CreateRole, CreateRoleResult, DeleteRole, DeleteRoleResult},
+    proto::v5::{self, CreateRole, CreateRoleResult, DeleteRole, DeleteRoleResult},
 };
 
 use super::send_err;
@@ -30,7 +30,7 @@ pub async fn handle_role_create(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing MANAGE_ROLES permission",
         )
         .await?;
@@ -47,7 +47,7 @@ pub async fn handle_role_create(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "cannot grant requested role",
         )
         .await?;
@@ -106,7 +106,7 @@ pub async fn handle_role_delete(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing MANAGE_ROLES permission",
         )
         .await?;
@@ -117,7 +117,7 @@ pub async fn handle_role_delete(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "role is outside this guild",
         )
         .await?;
@@ -127,7 +127,7 @@ pub async fn handle_role_delete(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "cannot manage requested role",
         )
         .await?;

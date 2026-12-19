@@ -93,5 +93,5 @@ async fn invalid_layout_cannot_partially_create_rename_or_materialize_a_bootstra
     );
     Ok(())
 }
-use super::{ChatMessagePayload, ForumAuthor, Pool, Result, Storage};
+use super::{ForumAuthor, Pool, Result, Storage};
 use crate::domain::storage::ChannelCache;

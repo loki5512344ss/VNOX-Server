@@ -57,7 +57,7 @@ pub async fn handle_message_edit(
                 .storage
                 .edit_message(&edit.message_id, &edit.content)
                 .await?;
-            let broadcast_msg = crate::proto::ChatMessage {
+            let broadcast_msg = v5::ChatMessage {
                 message_id: edit.message_id.clone(),
                 channel_id: edit.channel_id.clone(),
                 sender_id: sess.user_id.clone(),
@@ -71,7 +71,7 @@ pub async fn handle_message_edit(
                 exclude_session: None,
                 target_session_id: None,
                 data: ServerMessage::MessageEditedEvent(v5::MessageEditedEvent {
-                    message: Some(wire::chat_message_to_v5(&broadcast_msg)),
+                    message: Some(broadcast_msg),
                 }),
             });
             debug!(

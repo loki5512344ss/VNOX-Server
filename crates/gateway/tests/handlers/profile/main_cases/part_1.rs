@@ -1,7 +1,6 @@
 use crate::domain::channels;
 use crate::handler::{Ctx, deliver::deliver_frame};
 use crate::proto::v5::{self, UpdateProfile};
-use prost::Message;
 use std::sync::{Arc, atomic::AtomicUsize};
 
 async fn fixture() -> (
@@ -70,15 +69,6 @@ fn proof(key: &[u8; 32], issued: i64, name: &str, avatar: &str) -> Vec<u8> {
     claims["avatar_url"] = serde_json::json!(avatar);
     account::tests::sign(claims)
 }
-fn legacy_packet(message: &crate::net::outbound::ServerMessage) -> Option<u32> {
-    let encoded = crate::net::outbound::encode(message, 0);
-    let frame = crate::proto::v5::ServerFrame::decode(&encoded[4..]).unwrap();
-    match frame.body {
-        Some(crate::proto::v5::server_frame::Body::Legacy(legacy)) => Some(legacy.packet_id),
-        _ => None,
-    }
-}
-
 #[tokio::test]
 async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without_membership_changes()
  {
@@ -177,7 +167,6 @@ async fn two_clients_receive_signed_profile_before_chat_and_voice_rejoin_without
             crate::net::outbound::ServerMessage::UserJoinEvent(_)
                 | crate::net::outbound::ServerMessage::UserLeaveEvent(_)
         ));
-        assert!(legacy_packet(&event.data).is_none());
         if let crate::net::outbound::ServerMessage::ProfileUpdatedEvent(profile) = &event.data {
             assert!(!may_deliver(&state, &hidden, profile).await);
         }

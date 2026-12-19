@@ -4,7 +4,7 @@ use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
     proto::v5::{
-        AcceptInvite, AcceptInviteResult, CreateInvite, CreateInviteResult, DeleteInvite,
+        self, AcceptInvite, AcceptInviteResult, CreateInvite, CreateInviteResult, DeleteInvite,
         DeleteInviteResult, InviteInfo,
     },
 };
@@ -31,7 +31,7 @@ pub async fn handle_invite_create(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing CREATE_INVITE permission",
         )
         .await?;
@@ -100,7 +100,7 @@ pub async fn handle_invite_accept(
         if now > exp {
             send_err(
                 outbound,
-                crate::proto::ErrorCode::InvalidPacket,
+                v5::ErrorCode::InvalidRequest,
                 "invite expired",
             )
             .await?;
@@ -112,7 +112,7 @@ pub async fn handle_invite_accept(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::InvalidPacket,
+            v5::ErrorCode::InvalidRequest,
             "invite max uses reached",
         )
         .await?;
@@ -126,7 +126,7 @@ pub async fn handle_invite_accept(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::InvalidPacket,
+            v5::ErrorCode::InvalidRequest,
             "invite max uses reached",
         )
         .await?;
@@ -176,7 +176,7 @@ pub async fn handle_invite_delete(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing MANAGE_GUILD permission",
         )
         .await?;

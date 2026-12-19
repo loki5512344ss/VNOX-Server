@@ -98,15 +98,12 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
         frame.body,
         Some(server_frame::Body::RegisterDeviceResult(_))
     ));
-    // Removed legacy result/request packet ids answer NOT_SUPPORTED without closing.
+    // An empty body (missing/removed request oneof) answers NOT_SUPPORTED without closing.
     io::send_client_frame(
         &mut peer,
         &ClientFrame {
             request_id: 5,
-            body: Some(client_frame::Body::Legacy(v5::LegacyPacket {
-                packet_id: 0x0251,
-                payload: vec![],
-            })),
+            body: None,
         },
     )
     .await
@@ -114,7 +111,7 @@ async fn real_session_loop_keeps_request_correlation_after_application_errors() 
     let frame = io::read_server_frame(&mut peer).await.unwrap();
     assert_eq!(frame.request_id, 5);
     let Some(server_frame::Body::Error(error)) = frame.body else {
-        panic!("expected NotSupported for legacy result packet");
+        panic!("expected NotSupported for empty client frame body");
     };
     assert_eq!(
         v5::codes::error_code_or_internal(error.code),

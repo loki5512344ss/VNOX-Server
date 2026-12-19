@@ -1,5 +1,8 @@
 use crate::support::{error_code, fixture, ping, send, stop, user};
-use vnox_gateway::proto::v5::{self, ErrorCode, client_frame::Body};
+use vnox_gateway::{
+    net::io,
+    proto::v5::{self, ClientFrame, ErrorCode, client_frame::Body},
+};
 
 #[tokio::test]
 async fn dm_to_self_is_top_level_invalid_request_with_request_id() {
@@ -46,32 +49,23 @@ async fn blocked_friend_request_is_top_level_forbidden_with_request_id() {
 }
 
 #[tokio::test]
-async fn removed_legacy_group_ids_answer_not_supported_and_connection_stays_alive() {
+async fn empty_body_answers_not_supported_and_connection_stays_alive() {
     let f = fixture().await;
     let alice = user(1);
     let sid = f.add_session(&alice, "alice").await;
     let (task, mut peer) = f.connect(&sid);
-    let mut legacy_ids: Vec<u32> = (0x0060..=0x0063).collect();
-    legacy_ids.extend(0x0071..=0x0074);
-    legacy_ids.extend(0x0140..=0x0142);
-    legacy_ids.extend(0x0150..=0x0158);
-    for packet_id in legacy_ids {
-        let request_id = 1000 + u64::from(packet_id);
-        let frame = send(
-            &mut peer,
-            request_id,
-            Body::Legacy(v5::LegacyPacket {
-                packet_id,
-                payload: vec![0x0a, 0x02, b'{', b'}'],
-            }),
-        )
-        .await;
-        assert_eq!(
-            error_code(frame),
-            ErrorCode::NotSupported,
-            "legacy packet 0x{packet_id:04x}"
-        );
-    }
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 1000,
+            body: None,
+        },
+    )
+    .await
+    .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 1000);
+    assert_eq!(error_code(frame), ErrorCode::NotSupported);
     ping(&mut peer, 1200).await;
     stop(task, peer).await;
     f.cleanup().await;

@@ -2,7 +2,10 @@ use crate::{
     db,
     support::{error_code, fixture, ping, send, stop},
 };
-use vnox_gateway::proto::v5::{self, Capability, ErrorCode, client_frame::Body};
+use vnox_gateway::{
+    net::io,
+    proto::v5::{self, Capability, ClientFrame, ErrorCode, client_frame::Body},
+};
 
 const CAPS: [Capability; 1] = [Capability::DeviceDelivery];
 
@@ -90,26 +93,21 @@ async fn media_session_without_livekit_capability_is_rejected_and_connection_sta
 }
 
 #[tokio::test]
-async fn removed_legacy_group_ids_answer_not_supported_and_connection_stays_alive() {
+async fn empty_body_answers_not_supported_and_connection_stays_alive() {
     let f = fixture(CAPS.to_vec(), false).await;
     let (task, mut peer) = f.connect();
-    for packet_id in 0x0250u32..=0x0259 {
-        let request_id = 400 + u64::from(packet_id);
-        let frame = send(
-            &mut peer,
-            request_id,
-            Body::Legacy(v5::LegacyPacket {
-                packet_id,
-                payload: vec![10, 2, b'{', b'}'],
-            }),
-        )
-        .await;
-        assert_eq!(
-            error_code(frame),
-            ErrorCode::NotSupported,
-            "legacy packet 0x{packet_id:04x}"
-        );
-    }
+    io::send_client_frame(
+        &mut peer,
+        &ClientFrame {
+            request_id: 400,
+            body: None,
+        },
+    )
+    .await
+    .unwrap();
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 400);
+    assert_eq!(error_code(frame), ErrorCode::NotSupported);
     ping(&mut peer, 500).await;
     assert_eq!(
         db::scalar(&f.state.storage, "SELECT COUNT(*) FROM lnex_devices").await,

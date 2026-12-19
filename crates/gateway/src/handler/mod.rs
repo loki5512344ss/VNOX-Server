@@ -30,7 +30,6 @@ pub mod profile;
 pub mod social;
 
 pub use crate::net::outbound::run_session;
-pub use dispatch::dispatch;
 
 use crate::net::state::State;
 

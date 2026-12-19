@@ -1,7 +1,7 @@
 use crate::{
     domain::session,
     net::state::State,
-    proto::v5::{ListGuildRoles, ListGuildRolesResult, RoleInfo},
+    proto::v5::{self, ListGuildRoles, ListGuildRolesResult, RoleInfo},
 };
 use anyhow::Result;
 
@@ -26,7 +26,7 @@ pub async fn handle_role_list_fetch(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "guild membership required",
         )
         .await?;

@@ -4,7 +4,7 @@ use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
     proto::v5::{
-        JoinGuild, JoinGuildResult, KickGuildMember, KickGuildMemberResult, LeaveGuild,
+        self, JoinGuild, JoinGuildResult, KickGuildMember, KickGuildMemberResult, LeaveGuild,
         LeaveGuildResult, UserRoleUpdatedEvent,
     },
 };
@@ -32,7 +32,7 @@ pub async fn handle_guild_member_join(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "a valid invitation is required",
         )
         .await?;
@@ -99,7 +99,7 @@ pub async fn handle_guild_member_leave(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "only a non-owner may leave their own membership",
         )
         .await?;
@@ -144,7 +144,7 @@ pub async fn handle_guild_member_kick(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing KICK_MEMBERS permission",
         )
         .await?;
@@ -160,7 +160,7 @@ pub async fn handle_guild_member_kick(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "guild owner cannot be kicked",
         )
         .await?;

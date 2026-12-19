@@ -18,17 +18,20 @@ mod roles;
 
 use anyhow::Result;
 
-use crate::{domain::permissions::Permissions, net::state::State, proto::ErrorPayload};
+use crate::{domain::permissions::Permissions, net::state::State, proto::v5};
 
 async fn send_err(
     outbound: &mut impl crate::net::outbound::MessageSink,
-    code: crate::proto::ErrorCode,
+    code: v5::ErrorCode,
     msg: &str,
 ) -> Result<()> {
     outbound
-        .send(crate::net::outbound::ServerMessage::Error(ErrorPayload {
-            code: code as u32,
+        .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+            code: code as i32,
             message: msg.into(),
+            retry_after_ms: 0,
+            protocol_min: 0,
+            protocol_max: 0,
         }))
         .await
 }

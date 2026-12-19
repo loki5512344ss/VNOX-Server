@@ -92,7 +92,7 @@ async fn an_existing_private_chat_message_cannot_be_adopted_or_leave_a_partial_t
     let message = id();
     let bad_topic = id();
     store
-        .save_message(&ChatMessagePayload {
+        .save_message(&crate::proto::v5::ChatMessage {
             message_id: message.clone(),
             channel_id: "private-room".into(),
             sender_id: author().user_id,

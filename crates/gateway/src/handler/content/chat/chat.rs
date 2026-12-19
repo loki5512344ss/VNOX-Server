@@ -16,7 +16,7 @@ pub async fn handle(
     request: v5::SendChatMessage,
     state: &State,
 ) -> Result<()> {
-    let outcome: Result<std::result::Result<crate::proto::ChatMessage, ServerMessage>> = {
+    let outcome: Result<std::result::Result<v5::ChatMessage, ServerMessage>> = {
         let _access = state.access.read().await;
         async {
             let mut msg = wire::chat_message_from_request(request);
@@ -80,7 +80,7 @@ pub async fn handle(
             outbound
                 .send(ServerMessage::SendChatMessageResult(
                     v5::SendChatMessageResult {
-                        message: Some(wire::chat_message_to_v5(&msg)),
+                        message: Some(msg),
                     },
                 ))
                 .await

@@ -205,7 +205,7 @@ pub async fn handle<S: crate::net::outbound::MessageSink>(
             .await?
             .map_err(|error| ApiError::new(ErrorCode::InvalidRequest, error.to_string()))?;
             let id = uuid::Uuid::new_v4().to_string();
-            let msg = crate::proto::ChatMessage {
+            let msg = v5::ChatMessage {
                 message_id: uuid::Uuid::new_v4().to_string(),
                 channel_id: channel_id.clone(),
                 sender_id: session.user_id,
