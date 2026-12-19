@@ -37,12 +37,7 @@ pub async fn handle_friend_request(
         .is_friend(&sess.user_id, &req.to_user_id)
         .await?
     {
-        send_err(
-            outbound,
-            v5::ErrorCode::InvalidRequest,
-            "already friends",
-        )
-        .await?;
+        send_err(outbound, v5::ErrorCode::InvalidRequest, "already friends").await?;
         return Ok(());
     }
 

@@ -34,11 +34,7 @@ impl super::Storage {
         Ok(())
     }
 
-    pub async fn get_history(
-        &self,
-        channel_id: &str,
-        limit: i64,
-    ) -> Result<Vec<ChatMessage>> {
+    pub async fn get_history(&self, channel_id: &str, limit: i64) -> Result<Vec<ChatMessage>> {
         let rows = match &self.pool {
             Pool::Sqlite(p) => {
                 sqlx::query_as::<_, MsgRow>(

@@ -79,9 +79,7 @@ pub async fn handle(
         Ok(msg) => {
             outbound
                 .send(ServerMessage::SendChatMessageResult(
-                    v5::SendChatMessageResult {
-                        message: Some(msg),
-                    },
+                    v5::SendChatMessageResult { message: Some(msg) },
                 ))
                 .await
         }

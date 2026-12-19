@@ -1,10 +1,6 @@
 use anyhow::Result;
 
-use crate::{
-    domain::session,
-    net::state::State,
-    proto::v5,
-};
+use crate::{domain::session, net::state::State, proto::v5};
 
 pub async fn handle_dm_start(
     outbound: &mut impl crate::net::outbound::MessageSink,

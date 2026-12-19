@@ -35,8 +35,7 @@ pub async fn handle(
         outbound
             .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
                 code: v5::ErrorCode::AuthFailed as i32,
-                message: "Central profile proof is invalid or belongs to another account"
-                    .into(),
+                message: "Central profile proof is invalid or belongs to another account".into(),
                 retry_after_ms: 0,
                 protocol_min: 0,
                 protocol_max: 0,

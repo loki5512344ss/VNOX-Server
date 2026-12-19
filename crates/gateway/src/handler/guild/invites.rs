@@ -98,12 +98,7 @@ pub async fn handle_invite_accept(
     if let Some(exp) = inv.expires_at {
         let now = now_ms();
         if now > exp {
-            send_err(
-                outbound,
-                v5::ErrorCode::InvalidRequest,
-                "invite expired",
-            )
-            .await?;
+            send_err(outbound, v5::ErrorCode::InvalidRequest, "invite expired").await?;
             return Ok(());
         }
     }

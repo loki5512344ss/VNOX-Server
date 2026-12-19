@@ -172,9 +172,9 @@ async fn legacy_request_response_keeps_request_id_and_broadcast_uses_zero() {
     {
         let mut sink = SessionSink::new(&mut server, &mut seq);
         sink.set_request_id(5);
-        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(
-            v5::Pong { timestamp: 3 },
-        ))
+        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(v5::Pong {
+            timestamp: 3,
+        }))
         .await
         .unwrap();
     }
@@ -182,9 +182,9 @@ async fn legacy_request_response_keeps_request_id_and_broadcast_uses_zero() {
     assert_eq!(frame.request_id, 5);
     {
         let mut sink = SessionSink::new(&mut server, &mut seq);
-        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(
-            v5::Pong { timestamp: 4 },
-        ))
+        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(v5::Pong {
+            timestamp: 4,
+        }))
         .await
         .unwrap();
     }

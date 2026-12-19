@@ -87,4 +87,3 @@ async fn join_chat_error_and_other_member_have_frozen_wire_bytes() {
     close_state(s).await;
     tokio::fs::remove_file(path).await.unwrap();
 }
-

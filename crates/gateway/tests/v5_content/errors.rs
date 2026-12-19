@@ -1,9 +1,7 @@
 use crate::support::{error_of, fixture, ping, send, stop};
 use vnox_gateway::{
     net::io,
-    proto::v5::{
-        self, Capability, ClientFrame, ErrorCode, ForumOperation, client_frame::Body,
-    },
+    proto::v5::{self, Capability, ClientFrame, ErrorCode, ForumOperation, client_frame::Body},
 };
 
 #[tokio::test]
