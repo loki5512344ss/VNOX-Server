@@ -117,6 +117,19 @@ impl Client {
         .unwrap()
     }
 
+    pub async fn send_empty_body(&mut self, request_id: u64) -> ServerFrame {
+        io::send_client_frame(
+            &mut self.stream,
+            &ClientFrame {
+                request_id,
+                body: None,
+            },
+        )
+        .await
+        .unwrap();
+        self.read().await
+    }
+
     pub async fn ping(&mut self, request_id: u64) {
         let frame = self
             .send(request_id, Body::Ping(v5::Ping { timestamp: 42 }))
@@ -147,7 +160,7 @@ pub async fn enter_text(f: &Fixture, sid: &str, channel: &str) {
 }
 
 pub async fn seed_message(f: &Fixture, id: &str, sender: &str, channel: &str, content: &str) {
-    let message = vnox_gateway::proto::ChatMessage {
+    let message = v5::ChatMessage {
         message_id: id.into(),
         channel_id: channel.into(),
         sender_id: sender.into(),

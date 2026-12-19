@@ -212,7 +212,7 @@ pub async fn join(
                 target_session_id: Some(session_id.into()),
                 data: crate::net::outbound::ServerMessage::ChatHistoryEvent(v5::ChatHistoryEvent {
                     channel_id: channel_id.into(),
-                    messages: history.iter().map(wire::chat_message_to_v5).collect(),
+                    messages: history,
                 }),
             });
         }

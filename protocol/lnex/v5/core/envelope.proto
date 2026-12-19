@@ -33,14 +33,10 @@ import "lnex/v5/control/disconnect.proto";
 message Ping { int64 timestamp = 1; }
 message Pong { int64 timestamp = 1; }
 
-message LegacyPacket {
-  uint32 packet_id = 1;
-  bytes payload = 2;
-}
-
 message ClientFrame {
   // Chosen by the client, unique per connection, never zero.
   uint64 request_id = 1;
+  reserved 15;
   oneof body {
     Ping ping = 2;
     ClientAuth client_auth = 3;
@@ -121,14 +117,13 @@ message ClientFrame {
     UploadAttachment upload_attachment = 224;
     FetchAttachment fetch_attachment = 225;
     Disconnect disconnect = 226;
-
-    LegacyPacket legacy = 15;
   }
 }
 
 message ServerFrame {
   // Echo of the request answered; zero for pushed events.
   uint64 request_id = 1;
+  reserved 15;
   oneof body {
     Pong pong = 2;
     Error error = 3;
@@ -237,7 +232,5 @@ message ServerFrame {
     ProfileUpdatedEvent profile_updated_event = 230;
     NodeSettingsUpdatedEvent node_settings_updated_event = 231;
     ForumChangedEvent forum_changed_event = 232;
-
-    LegacyPacket legacy = 15;
   }
 }

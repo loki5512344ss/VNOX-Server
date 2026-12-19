@@ -1,4 +1,3 @@
-use prost::Message;
 use std::sync::{Arc, atomic::AtomicUsize};
 use tokio::io::DuplexStream;
 use vnox_gateway::{
@@ -9,10 +8,10 @@ use vnox_gateway::{
         session,
         storage::Storage,
     },
-    handler::{self, Ctx, devices, social},
+    handler::{Ctx, devices, social},
     net::{
         io,
-        outbound::SessionSink,
+        outbound::{MessageSink, SessionSink},
         state::State,
     },
     proto::*,
@@ -88,22 +87,6 @@ impl Wire {
             }
         }
     }
-    pub async fn dispatch_legacy(&mut self, state: &State, sid: &str, pid: PacketId, bytes: &[u8]) {
-        let mut outbound = SessionSink::new(&mut self.server, &mut self.seq);
-        outbound.set_request_id(1);
-        handler::dispatch(
-            &mut Ctx {
-                outbound: &mut outbound,
-                state,
-            },
-            sid,
-            pid,
-            bytes,
-            "127.0.0.1:9".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-    }
     pub async fn call_v5(
         &mut self,
         state: &State,
@@ -137,6 +120,14 @@ impl Wire {
                 }
                 v5::client_frame::Body::GetMediaSession(request) => {
                     vnox_gateway::media::livekit::handle(&mut ctx, sid, request_id, request)
+                        .await
+                        .unwrap();
+                }
+                v5::client_frame::Body::Ping(ping) => {
+                    outbound
+                        .send(vnox_gateway::net::outbound::ServerMessage::Pong(v5::Pong {
+                            timestamp: ping.timestamp,
+                        }))
                         .await
                         .unwrap();
                 }
@@ -190,15 +181,12 @@ impl Wire {
         into_blob_result(r, response)
     }
     pub async fn ping(&mut self, s: &State, sid: &str) {
-        self.dispatch_legacy(
-            s,
-            sid,
-            PacketId::Ping,
-            &PingPayload { timestamp: 42 }.encode_to_vec(),
-        )
-        .await;
-        let frame = io::read_server_frame(&mut self.peer).await.unwrap();
-        let Some(v5::server_frame::Body::Pong(pong)) = frame.body else {
+        let frame = client_frame(
+            999_999,
+            v5::client_frame::Body::Ping(v5::Ping { timestamp: 42 }),
+        );
+        let response = self.call_v5(s, sid, frame).await;
+        let Some(v5::server_frame::Body::Pong(pong)) = response.body else {
             panic!("expected Pong");
         };
         assert_eq!(pong.timestamp, 42);

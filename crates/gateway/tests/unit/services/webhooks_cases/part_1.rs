@@ -6,7 +6,7 @@ use crate::{
         storage::{Storage, webhooks::Hook},
     },
     net::state::State,
-    proto::ChatMessagePayload,
+    proto::v5,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use std::sync::{Arc, atomic::AtomicUsize};
@@ -194,7 +194,7 @@ async fn outbox_is_transactional_bounded_and_retries_are_finite() {
     h.endpoint = "https://example.com/hook".into();
     h.sealed_secret = secrets::seal(&[7; 32], &h.id, &key).unwrap();
     s.storage.insert_hook(&h).await.unwrap();
-    let msg = ChatMessagePayload {
+    let msg = v5::ChatMessage {
         message_id: "event1".into(),
         channel_id: "target".into(),
         sender_id: "owner".into(),

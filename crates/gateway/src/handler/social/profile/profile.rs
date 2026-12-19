@@ -2,7 +2,7 @@
 use crate::{
     domain::{account, session},
     net::state::{BroadcastMsg, State},
-    proto::v5::{ProfileUpdatedEvent, UpdateProfile, UpdateProfileResult},
+    proto::v5::{self, ProfileUpdatedEvent, UpdateProfile, UpdateProfileResult},
 };
 use anyhow::{Context, Result, ensure};
 use prost::Message;
@@ -16,12 +16,13 @@ pub async fn handle(
 ) -> Result<()> {
     if !state.profile_rate_limiter.try_consume(sid) {
         return outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::RateLimited as u32,
-                    message: "profile updates are too frequent".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::RateLimited as i32,
+                message: "profile updates are too frequent".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await;
     }
     let result: Result<()> = async {
@@ -32,13 +33,13 @@ pub async fn handle(
     if let Err(error) = result {
         tracing::debug!(%error, "rejected signed profile update");
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::AuthFailed as u32,
-                    message: "Central profile proof is invalid or belongs to another account"
-                        .into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::AuthFailed as i32,
+                message: "Central profile proof is invalid or belongs to another account".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }

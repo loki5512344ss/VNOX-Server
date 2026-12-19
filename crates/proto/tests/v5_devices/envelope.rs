@@ -35,6 +35,30 @@ fn unknown_body_decodes_as_none_so_the_server_can_answer_not_supported() {
 }
 
 #[test]
+fn reserved_legacy_field_is_ignored_in_both_frames() {
+    // Field 15, length-delimited, two bytes: the reserved legacy bridge tag.
+    let mut client = ClientFrame {
+        request_id: 7,
+        body: None,
+    }
+    .encode_to_vec();
+    client.extend_from_slice(&[0x7A, 0x02, 0xAB, 0xCD]);
+    let decoded = ClientFrame::decode(client.as_slice()).unwrap();
+    assert_eq!(decoded.request_id, 7);
+    assert!(decoded.body.is_none());
+
+    let mut server = ServerFrame {
+        request_id: 7,
+        body: None,
+    }
+    .encode_to_vec();
+    server.extend_from_slice(&[0x7A, 0x02, 0xAB, 0xCD]);
+    let decoded = ServerFrame::decode(server.as_slice()).unwrap();
+    assert_eq!(decoded.request_id, 7);
+    assert!(decoded.body.is_none());
+}
+
+#[test]
 fn ping_fits_the_envelope() {
     let frame = ClientFrame {
         request_id: 1,

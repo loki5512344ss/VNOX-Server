@@ -1,8 +1,7 @@
 use anyhow::Result;
-use prost::Message;
 use tracing::debug;
 
-use crate::proto::{PacketId, PingPayload, PongPayload, v5::client_frame::Body};
+use crate::proto::v5::client_frame::Body;
 
 use super::{Ctx, content, guild};
 
@@ -144,27 +143,6 @@ pub async fn dispatch_v5<S: crate::net::outbound::MessageSink + Send>(
                 ))
                 .await?
         }
-    }
-    Ok(())
-}
-
-pub async fn dispatch<S: crate::net::outbound::MessageSink + Send>(
-    ctx: &mut Ctx<'_, S>,
-    _session_id: &str,
-    pid: PacketId,
-    payload: &[u8],
-    addr: std::net::SocketAddr,
-) -> Result<()> {
-    match pid {
-        PacketId::Ping => {
-            let ping = PingPayload::decode(payload)?;
-            ctx.outbound
-                .send(crate::net::outbound::ServerMessage::Pong(PongPayload {
-                    timestamp: ping.timestamp,
-                }))
-                .await?;
-        }
-        other => debug!("{addr} unhandled {:?}", other),
     }
     Ok(())
 }

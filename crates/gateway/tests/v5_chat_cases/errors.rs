@@ -114,31 +114,12 @@ async fn duplicate_channel_and_default_delete_errors_echo_request_id() {
 }
 
 #[tokio::test]
-async fn removed_legacy_chat_packet_ids_answer_not_supported_while_alive() {
+async fn empty_body_answers_not_supported_and_connection_stays_alive() {
     let f = fixture(Vec::new(), false).await;
     let mut alice = connect(&f, &f.alice);
-    let removed = [
-        0x0011u32, 0x0020, 0x0021, 0x0030, 0x0031, 0x0032, 0x0033, 0x0034, 0x0035, 0x0036, 0x0040,
-        0x0041, 0x0064, 0x0065, 0x0066, 0x0067, 0x0068, 0x0069, 0x0070,
-    ];
-    for (index, packet_id) in removed.into_iter().enumerate() {
-        let request_id = 400 + index as u64;
-        let frame = alice
-            .send(
-                request_id,
-                Body::Legacy(v5::LegacyPacket {
-                    packet_id,
-                    payload: vec![10, 2, b'{', b'}'],
-                }),
-            )
-            .await;
-        assert_eq!(frame.request_id, request_id);
-        assert_eq!(
-            error_code(&frame),
-            v5::ErrorCode::NotSupported,
-            "legacy packet 0x{packet_id:04x}"
-        );
-    }
+    let frame = alice.send_empty_body(400).await;
+    assert_eq!(frame.request_id, 400);
+    assert_eq!(error_code(&frame), v5::ErrorCode::NotSupported);
     alice.ping(500).await;
     alice.stop().await;
 }

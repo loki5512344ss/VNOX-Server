@@ -7,13 +7,13 @@ async fn concurrent_uploads_cannot_exceed_sender_quota() -> Result<()> {
     if let Pool::Sqlite(pool) = &storage.pool {
         sqlx::query("INSERT INTO chat_attachments(id,channel_id,sender_id,mime,data) VALUES ('existing','one','sender','image/png',zeroblob(66060288))").execute(pool).await?;
     }
-    let one = crate::proto::ChatMessage {
+    let one = crate::proto::v5::ChatMessage {
         message_id: "one".into(),
         channel_id: "one".into(),
         sender_id: "sender".into(),
         ..Default::default()
     };
-    let two = crate::proto::ChatMessage {
+    let two = crate::proto::v5::ChatMessage {
         message_id: "two".into(),
         ..one.clone()
     };
@@ -36,7 +36,7 @@ async fn attachment_bytes_survive_reopen_and_are_channel_scoped() -> Result<()> 
     let path = std::env::temp_dir().join(format!("vnox-attachment-{}.db", uuid::Uuid::new_v4()));
     let path_text = path.to_string_lossy();
     let storage = Storage::connect_sqlite(&path_text).await?;
-    let msg = crate::proto::ChatMessage {
+    let msg = crate::proto::v5::ChatMessage {
         message_id: "message".into(),
         channel_id: "one".into(),
         sender_id: "sender".into(),

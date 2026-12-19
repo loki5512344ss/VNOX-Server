@@ -4,7 +4,7 @@ use tracing::warn;
 use crate::{
     domain::session,
     net::state::{BroadcastMsg, State},
-    proto::{self, ErrorCode, v5},
+    proto::v5,
 };
 
 pub async fn handle_e2ee_dm_message(
@@ -23,12 +23,13 @@ pub async fn handle_e2ee_dm_message(
         state.metrics.inc(&state.metrics.rate_limited_events);
         warn!("rate-limited e2ee dm session {session_id}");
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: ErrorCode::RateLimited as u32,
-                    message: "you are sending messages too quickly".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::RateLimited as i32,
+                message: "you are sending messages too quickly".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }
@@ -41,12 +42,13 @@ pub async fn handle_e2ee_dm_message(
 
     if state.storage.is_blocked(&other_id, &my_id).await? {
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::Blocked as u32,
-                    message: "blocked".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::Forbidden as i32,
+                message: "blocked".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }

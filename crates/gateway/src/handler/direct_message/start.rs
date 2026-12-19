@@ -1,10 +1,6 @@
 use anyhow::Result;
 
-use crate::{
-    domain::session,
-    net::state::State,
-    proto::{self, v5},
-};
+use crate::{domain::session, net::state::State, proto::v5};
 
 pub async fn handle_dm_start(
     outbound: &mut impl crate::net::outbound::MessageSink,
@@ -24,24 +20,26 @@ pub async fn handle_dm_start(
         .await?
     {
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::Blocked as u32,
-                    message: "blocked".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::Forbidden as i32,
+                message: "blocked".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }
 
     if req.target_user_id == my_id {
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                proto::ErrorPayload {
-                    code: proto::ErrorCode::InvalidPacket as u32,
-                    message: "cannot DM yourself".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::InvalidRequest as i32,
+                message: "cannot DM yourself".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }

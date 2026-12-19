@@ -1,38 +1,9 @@
 syntax = "proto3";
 package lnex;
 
-// ─── ERROR ──────────────────────────────────────────────────────────────────
-
-message Error { uint32 code = 1; string message = 2; }
-
-// ─── CHANNELS ───────────────────────────────────────────────────────────────
-// Channel, chat, reaction, typing and read-receipt bodies migrated to lnex.v5
-// (chat and channels groups). MemberInfo and ChatMessage remain until forum and
-// storage references are migrated.
-
-message MemberInfo {
-  string user_id  = 1;
-  string nickname = 2;
-  bool   in_voice = 3;
-  string account_id = 4;
-  string avatar_url = 5;
-}
-
-// ─── CHAT ────────────────────────────────────────────────────────────────────
-
-message ChatMessage {
-  string          message_id = 1;
-  string          channel_id = 2;
-  string          sender_id  = 3;
-  string          content    = 4;
-  int64           timestamp  = 5;
-  bool            edited     = 6;
-  optional string reply_to   = 7;
-}
-
 // ─── VOICE ──────────────────────────────────────────────────────────────────
 
-// UDP voice-node relay payload; not part of the control-channel group.
+// UDP voice-node relay frame; this file holds no control-channel messages.
 message VoiceFrame {
   uint32 voice_seq = 1;
   uint32 timestamp = 2;

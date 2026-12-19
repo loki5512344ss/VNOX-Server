@@ -25,7 +25,7 @@ pub async fn handle_friend_request(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::Blocked,
+            v5::ErrorCode::Forbidden,
             "you are blocked by this user",
         )
         .await?;
@@ -37,12 +37,7 @@ pub async fn handle_friend_request(
         .is_friend(&sess.user_id, &req.to_user_id)
         .await?
     {
-        send_err(
-            outbound,
-            crate::proto::ErrorCode::InvalidPacket,
-            "already friends",
-        )
-        .await?;
+        send_err(outbound, v5::ErrorCode::InvalidRequest, "already friends").await?;
         return Ok(());
     }
 
@@ -53,7 +48,7 @@ pub async fn handle_friend_request(
     if !ok {
         send_err(
             outbound,
-            crate::proto::ErrorCode::InvalidPacket,
+            v5::ErrorCode::InvalidRequest,
             "already friends or request pending",
         )
         .await?;
@@ -94,7 +89,7 @@ pub async fn handle_friend_accept(
     if !ok {
         send_err(
             outbound,
-            crate::proto::ErrorCode::InvalidPacket,
+            v5::ErrorCode::InvalidRequest,
             "no pending request",
         )
         .await?;

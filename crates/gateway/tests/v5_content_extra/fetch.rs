@@ -1,7 +1,6 @@
 use crate::support::{fixture, make_channel, ping, png, send, stop, user_id};
 use vnox_gateway::{
     domain::channels::ChannelKind,
-    proto::ChatMessage,
     proto::v5::{self, client_frame::Body, server_frame::Body as Out},
 };
 
@@ -17,7 +16,7 @@ async fn fetch_attachment_pair_echoes_request_id() {
         .unwrap()
         .channel_id = Some("uploads".into());
     let data = png();
-    let message = ChatMessage {
+    let message = v5::ChatMessage {
         message_id: uuid::Uuid::new_v4().to_string(),
         channel_id: "uploads".into(),
         sender_id: user_id(),

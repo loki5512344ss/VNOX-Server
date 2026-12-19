@@ -108,6 +108,46 @@ async fn unknown_body_gets_not_supported_same_id_and_connection_stays_alive() {
 }
 
 #[tokio::test]
+async fn empty_body_and_reserved_tag_15_get_not_supported_and_connection_stays_alive() {
+    let state = state().await;
+    let sess = session::create(&state.sessions, "u".into(), "n".into()).await;
+    let (task, mut peer) = start_session(&state, &sess.session_id).await;
+    // request_id=44 with no body.
+    write_raw(&mut peer, &[0x08, 44]).await;
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 44);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected Error");
+    };
+    assert_eq!(code(&error), v5::ErrorCode::NotSupported);
+    // request_id=45 plus reserved/unknown field 15 (length-delimited, key 0x7a).
+    write_raw(&mut peer, &[0x08, 45, 0x7a, 0x04, 0x08, 0x01, 0x10, 0x02]).await;
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 45);
+    let Some(server_frame::Body::Error(error)) = frame.body else {
+        panic!("expected Error");
+    };
+    assert_eq!(code(&error), v5::ErrorCode::NotSupported);
+    // Connection remains usable.
+    send(
+        &mut peer,
+        &ClientFrame {
+            request_id: 46,
+            body: Some(client_frame::Body::Ping(v5::Ping { timestamp: 5 })),
+        },
+    )
+    .await;
+    let frame = io::read_server_frame(&mut peer).await.unwrap();
+    assert_eq!(frame.request_id, 46);
+    let Some(server_frame::Body::Pong(pong)) = frame.body else {
+        panic!("expected Pong");
+    };
+    assert_eq!(pong.timestamp, 5);
+    drop(peer);
+    let _ = task.await;
+}
+
+#[tokio::test]
 async fn feature_without_capability_gets_capability_required() {
     let state = state().await;
     let sess = session::create(&state.sessions, "u".into(), "n".into()).await;
@@ -132,9 +172,9 @@ async fn legacy_request_response_keeps_request_id_and_broadcast_uses_zero() {
     {
         let mut sink = SessionSink::new(&mut server, &mut seq);
         sink.set_request_id(5);
-        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(
-            vnox_gateway::proto::PongPayload { timestamp: 3 },
-        ))
+        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(v5::Pong {
+            timestamp: 3,
+        }))
         .await
         .unwrap();
     }
@@ -142,9 +182,9 @@ async fn legacy_request_response_keeps_request_id_and_broadcast_uses_zero() {
     assert_eq!(frame.request_id, 5);
     {
         let mut sink = SessionSink::new(&mut server, &mut seq);
-        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(
-            vnox_gateway::proto::PongPayload { timestamp: 4 },
-        ))
+        sink.send(vnox_gateway::net::outbound::ServerMessage::Pong(v5::Pong {
+            timestamp: 4,
+        }))
         .await
         .unwrap();
     }

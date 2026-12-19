@@ -1,6 +1,6 @@
 //! Persistent webhook configuration and transactional, bounded delivery queues.
 use super::{Pool, Storage};
-use crate::proto::ChatMessagePayload;
+use crate::proto::v5::ChatMessage;
 use anyhow::Result;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -124,7 +124,7 @@ impl Storage {
     /// Incoming receipt, message and outgoing events commit together. Same ID with a different body is rejected.
     pub async fn save_webhook_message(
         &self,
-        msg: &ChatMessagePayload,
+        msg: &ChatMessage,
         receipt: Option<(&str, &str, &str, &str)>,
     ) -> Result<bool> {
         self.save_message_with_attachment(msg, receipt, None).await
@@ -133,7 +133,7 @@ impl Storage {
     /// Commit validated image bytes, quotas, history and outgoing events atomically.
     pub async fn save_attachment_message(
         &self,
-        msg: &ChatMessagePayload,
+        msg: &ChatMessage,
         id: &str,
         mime: &str,
         data: &[u8],
@@ -144,7 +144,7 @@ impl Storage {
 
     async fn save_message_with_attachment(
         &self,
-        msg: &ChatMessagePayload,
+        msg: &ChatMessage,
         receipt: Option<(&str, &str, &str, &str)>,
         attachment: Option<(&str, &str, &[u8])>,
     ) -> Result<bool> {

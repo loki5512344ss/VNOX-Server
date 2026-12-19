@@ -1,11 +1,9 @@
 #![allow(clippy::unwrap_used, reason = "wire characterization assertions")]
 #[path = "../phase1_handler_support/mod.rs"]
 mod support;
-use prost::Message;
 use support::*;
 use tokio::io::AsyncReadExt;
-use vnox_gateway::proto::v5;
-use vnox_gateway::{handler, net::io, proto::*};
+use vnox_gateway::{handler, proto::v5};
 
 mod golden;
 mod sink;
@@ -88,25 +86,4 @@ async fn join_chat_error_and_other_member_have_frozen_wire_bytes() {
     assert_eq!(hex::encode(frame(&mut peer).await), golden::ERROR);
     close_state(s).await;
     tokio::fs::remove_file(path).await.unwrap();
-}
-
-#[tokio::test]
-async fn session_and_legacy_ack_framing_have_frozen_bytes() {
-    let (mut server, mut peer) = tokio::io::duplex(4096);
-    let mut seq = 1;
-    let session = SessionPayload {
-        session_id: "s".into(),
-        token: "t".into(),
-        expires_at: 123,
-        ..Default::default()
-    };
-    io::send_packet(
-        &mut server,
-        PacketId::Session,
-        &mut seq,
-        &session.encode_to_vec(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(hex::encode(frame(&mut peer).await), golden::SESSION);
 }

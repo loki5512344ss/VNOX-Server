@@ -4,7 +4,7 @@ use tracing::debug;
 use crate::{
     domain::session,
     net::state::State,
-    proto::v5::{CreateGuild, CreateGuildResult, DeleteGuild, DeleteGuildResult, GuildInfo},
+    proto::v5::{self, CreateGuild, CreateGuildResult, DeleteGuild, DeleteGuildResult, GuildInfo},
 };
 
 use super::send_err;
@@ -22,7 +22,7 @@ pub async fn handle_guild_create(
     if req.name.len() < 2 || req.name.len() > 100 {
         send_err(
             outbound,
-            crate::proto::ErrorCode::InvalidPacket,
+            v5::ErrorCode::InvalidRequest,
             "guild name must be 2-100 chars",
         )
         .await?;
@@ -77,7 +77,7 @@ pub async fn handle_guild_delete(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "only owner can delete guild",
         )
         .await?;
@@ -88,7 +88,7 @@ pub async fn handle_guild_delete(
         drop(guard);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "guild contains forum topics; deletion is disabled to preserve them",
         )
         .await?;

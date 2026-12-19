@@ -4,8 +4,8 @@ use crate::{
     domain::{permissions::Permissions, session},
     net::state::State,
     proto::v5::{
-        AssignRole, AssignRoleResult, GuildMemberInfo, ListGuildMembers, ListGuildMembersResult,
-        UnassignRole, UnassignRoleResult,
+        self, AssignRole, AssignRoleResult, GuildMemberInfo, ListGuildMembers,
+        ListGuildMembersResult, UnassignRole, UnassignRoleResult,
     },
 };
 
@@ -32,7 +32,7 @@ pub async fn handle_member_list_fetch(
     {
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "guild membership required",
         )
         .await?;
@@ -94,7 +94,7 @@ pub async fn handle_role_assign(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing MANAGE_ROLES permission",
         )
         .await?;
@@ -118,7 +118,7 @@ pub async fn handle_role_assign(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "role or target not permitted in this guild",
         )
         .await?;
@@ -178,7 +178,7 @@ pub async fn handle_role_unassign(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "missing MANAGE_ROLES permission",
         )
         .await?;
@@ -202,7 +202,7 @@ pub async fn handle_role_unassign(
         drop(access);
         send_err(
             outbound,
-            crate::proto::ErrorCode::PermissionDenied,
+            v5::ErrorCode::Forbidden,
             "role or target not permitted in this guild",
         )
         .await?;

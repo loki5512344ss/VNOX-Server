@@ -2,7 +2,7 @@
 use super::{MAX_BODY, management, now_ms, secrets, valid_content};
 use crate::{
     net::state::{BroadcastMsg, State as Gateway},
-    proto::ChatMessagePayload,
+    proto::v5::ChatMessage,
 };
 use axum::{
     Json, Router,
@@ -126,7 +126,7 @@ pub async fn accept(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let msg = ChatMessagePayload {
+    let msg = ChatMessage {
         message_id: uuid::Uuid::new_v4().to_string(),
         channel_id: hook.channel_id,
         sender_id: format!("webhook:{id}"),

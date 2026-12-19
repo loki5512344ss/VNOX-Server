@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::{
     domain::permissions::Permissions,
     net::state::State,
-    proto::v5::{AuditLogEntry, GetGuildAuditLog, GetGuildAuditLogResult},
+    proto::v5::{self, AuditLogEntry, GetGuildAuditLog, GetGuildAuditLogResult},
 };
 
 /// Fetch audit log entries for a guild (admin-only: requires VIEW_AUDIT_LOG or owner).
@@ -35,12 +35,13 @@ pub async fn handle_audit_log_fetch(
 
     if !allowed {
         outbound
-            .send(crate::net::outbound::ServerMessage::Error(
-                crate::proto::ErrorPayload {
-                    code: crate::proto::ErrorCode::PermissionDenied as u32,
-                    message: "audit log access requires MANAGE_GUILD".into(),
-                },
-            ))
+            .send(crate::net::outbound::ServerMessage::ErrorV5(v5::Error {
+                code: v5::ErrorCode::Forbidden as i32,
+                message: "audit log access requires MANAGE_GUILD".into(),
+                retry_after_ms: 0,
+                protocol_min: 0,
+                protocol_max: 0,
+            }))
             .await?;
         return Ok(());
     }

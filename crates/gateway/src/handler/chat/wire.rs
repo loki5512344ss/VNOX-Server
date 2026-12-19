@@ -2,7 +2,7 @@
 use crate::{
     domain::channels::{Channel, ChannelKind},
     net::outbound::ServerMessage,
-    proto::{self, v5},
+    proto::v5,
 };
 
 pub(crate) fn error(code: v5::ErrorCode, message: impl Into<String>) -> ServerMessage {
@@ -43,20 +43,8 @@ pub(crate) fn channel_kind_to_v5(kind: &ChannelKind) -> i32 {
     kind as i32
 }
 
-pub(crate) fn chat_message_to_v5(message: &proto::ChatMessage) -> v5::ChatMessage {
+pub(crate) fn chat_message_from_request(request: v5::SendChatMessage) -> v5::ChatMessage {
     v5::ChatMessage {
-        message_id: message.message_id.clone(),
-        channel_id: message.channel_id.clone(),
-        sender_id: message.sender_id.clone(),
-        content: message.content.clone(),
-        timestamp: message.timestamp,
-        edited: message.edited,
-        reply_to: message.reply_to.clone(),
-    }
-}
-
-pub(crate) fn chat_message_from_request(request: v5::SendChatMessage) -> proto::ChatMessage {
-    proto::ChatMessage {
         message_id: request.message_id,
         channel_id: request.channel_id,
         sender_id: String::new(),
@@ -67,9 +55,9 @@ pub(crate) fn chat_message_from_request(request: v5::SendChatMessage) -> proto::
     }
 }
 
-pub(crate) fn chat_event(message: &proto::ChatMessage) -> ServerMessage {
+pub(crate) fn chat_event(message: &v5::ChatMessage) -> ServerMessage {
     ServerMessage::ChatMessageEvent(v5::ChatMessageEvent {
-        message: Some(chat_message_to_v5(message)),
+        message: Some(message.clone()),
     })
 }
 
